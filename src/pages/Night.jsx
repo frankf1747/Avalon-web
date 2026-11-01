@@ -208,10 +208,17 @@ export default function Night({ room, me, secret }) {
   }
 
   return (
-    <Shell>
-      <div className="flex items-center justify-between text-xs tracking-[0.3em] text-inkMuted">
+    <Shell footer={
+      <button className="btn-primary w-full py-3.5 text-base" onClick={next}>
+        {idx >= script.length - 1 ? t('night.dawnBtn') : t('night.nextBtn')}
+      </button>
+    }>
+      <div className="flex items-center justify-between text-[13px] text-inkMuted">
         <span>{t('night.narrator')}</span>
-        <span>{idx + 1} / {script.length}</span>
+        <span>{t('night.step', { i: idx + 1, n: script.length })}</span>
+      </div>
+      <div className="mt-2 flex gap-1" aria-hidden="true">
+        {script.map((_, i) => <span key={i} className={`h-1 flex-1 rounded-full ${i <= idx ? 'bg-goldBright' : 'bg-gold/20'}`} />)}
       </div>
       <div className="flex-1 flex flex-col items-center justify-center gap-6 text-center">
         <div className="text-6xl animate-flicker">🕯</div>
@@ -221,7 +228,7 @@ export default function Night({ room, me, secret }) {
         <div className="w-full max-w-sm card-themed !p-6">
           <div
             key={idx}
-            className="font-display text-[1.8rem] leading-[1.52] text-goldBright tracking-[0.12em] animate-fadeUp
+            className="font-display text-[1.6rem] leading-snug text-goldBright animate-fadeUp
                        drop-shadow-[0_0_20px_rgba(245,217,122,0.4)]"
           >
             {step.text}
@@ -241,9 +248,6 @@ export default function Night({ room, me, secret }) {
           <NightInfoCard role={role} roleId={secret?.role} prompt={prompt} step={step} visiblePlayers={visiblePlayers} remaining={remaining} />
         )}
       </div>
-      <button className="btn-primary w-full" onClick={next}>
-        {idx >= script.length - 1 ? t('night.dawnBtn') : t('night.nextBtn')}
-      </button>
     </Shell>
   )
 }

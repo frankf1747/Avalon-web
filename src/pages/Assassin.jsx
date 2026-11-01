@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import { ROLES } from '../constants/roles'
 import { submitAssassin } from '../utils/roomApi'
-import { Shell, Flourish } from '../components/ui/Layout'
+import { Shell, Flourish, ActionHint } from '../components/ui/Layout'
 import { useT } from '../i18n'
+import Avatar from '../components/game/Avatar'
 
 export default function Assassin({ room, me, secret }) {
   const t = useT()
@@ -19,7 +20,14 @@ export default function Assassin({ room, me, secret }) {
   const [pick, setPick] = useState(null)
 
   return (
-    <Shell title={t('assassin.title')}>
+    <Shell title={t('assassin.title')} footer={isAssassin && (
+      <>
+        <button className="btn-primary w-full py-3.5 text-base" disabled={!pick} onClick={() => submitAssassin(room.id, pick)}>
+          {t('assassin.strike')}
+        </button>
+        <ActionHint>{pick ? t('assassin.final', { name: room.players[pick]?.name }) : t('assassin.choose')}</ActionHint>
+      </>
+    )}>
       <Flourish />
       <div className="flex-1 flex flex-col items-center justify-center gap-5">
         <div className="text-6xl animate-flicker">🗡</div>
@@ -46,15 +54,12 @@ export default function Assassin({ room, me, secret }) {
               {goodCandidates.map(p => (
                 <button key={p.uid}
                   onClick={() => setPick(p.uid)}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-sm border ${pick === p.uid ? 'border-evilRed bg-evilRed/15' : 'border-gold/30 bg-black/25'}`}>
-                  <div className="w-8 h-8 rounded-full bg-gold/40 text-night flex items-center justify-center font-display">{p.name.slice(0, 1)}</div>
+                  className={`flex items-center gap-3 px-3 py-3 rounded-lg border ${pick === p.uid ? 'border-evilRed bg-evilRed/15' : 'border-gold/30 bg-black/25'}`}>
+                  <Avatar player={p} className="h-10 w-10 text-base" />
                   <div className="flex-1 text-left text-sm">{p.name}</div>
                 </button>
               ))}
             </div>
-            <button className="btn-primary w-full" disabled={!pick} onClick={() => submitAssassin(room.id, pick)}>
-              {t('assassin.strike')}
-            </button>
           </>
         ) : (
           <div className="text-inkMuted text-xs tracking-[0.3em]">{t('assassin.waiting')}</div>

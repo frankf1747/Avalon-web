@@ -1,5 +1,5 @@
 import { useNavigate, useParams } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { useRoom } from '../hooks/useRoom'
 import { useSecret } from '../hooks/useSecret'
@@ -15,6 +15,7 @@ import Mission from './Mission'
 import Lady from './Lady'
 import Assassin from './Assassin'
 import End from './End'
+import RolePeek from '../components/game/RolePeek'
 import { useT } from '../i18n'
 
 export default function Room() {
@@ -24,6 +25,7 @@ export default function Room() {
   const user = useAuth()
   const { room, error } = useRoom(roomId)
   const secret = useSecret(roomId, user?.uid)
+  const [armStrike, setArmStrike] = useState(false)
   useBotDriver(room)
 
   useEffect(() => { if (error) console.error(error) }, [error])
@@ -53,9 +55,16 @@ export default function Room() {
 
   const onLeave = () => nav('/play')
   const phaseKey = `${room.game.roundId || 0}-${room.phase}-${room.game.currentQuest}-${room.game.currentLeaderIndex}`
-  const canTriggerAssassination = secret?.role === 'assassin' && ['night', 'discuss', 'nominate', 'vote', 'voteResult', 'mission', 'missionResult', 'lady'].includes(room.phase)
+  const inGame = ['night', 'discuss', 'nominate', 'vote', 'voteResult', 'mission', 'missionResult', 'lady', 'assassin'].includes(room.phase)
+  const canTriggerAssassination = secret?.role === 'assassin' && inGame && room.phase !== 'assassin'
 
+  // Striking ends the game, so it takes two taps: the first one asks to confirm.
   async function handleTriggerAssassination() {
+    if (!armStrike) {
+      setArmStrike(true)
+      setTimeout(() => setArmStrike(false), 4000)
+      return
+    }
     try {
       await triggerAssassination(room.id)
     } catch (e) {
@@ -83,13 +92,21 @@ export default function Room() {
   return (
     <>
       {page}
-      {canTriggerAssassination && (
-        <button
-          className="fixed right-5 bottom-5 z-20 rounded-full border border-evilRed bg-evilRed/20 px-5 py-3 text-sm tracking-[0.25em] text-evilRed shadow-card"
-          onClick={handleTriggerAssassination}
-        >
-          {t('room.assassinate')}
-        </button>
+      {inGame && (
+        <RolePeek room={room} secret={secret}>
+          {canTriggerAssassination && (
+            <div className="mt-4 rounded-lg border border-evilRed/40 bg-evilRed/10 p-3">
+              <p className="text-[13px] leading-snug text-ink/80">{t('room.assassinateHint')}</p>
+              <button
+                type="button"
+                className={`mt-3 w-full rounded-md border border-evilRed px-4 py-3 text-sm ${armStrike ? 'bg-evilRed text-ink' : 'text-evilRed'}`}
+                onClick={handleTriggerAssassination}
+              >
+                {armStrike ? t('room.assassinateConfirm') : t('room.assassinate')}
+              </button>
+            </div>
+          )}
+        </RolePeek>
       )}
     </>
   )

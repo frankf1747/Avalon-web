@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { castMissionVote, advanceResultPhaseFromRoom } from '../utils/roomApi'
-import { Shell, Flourish } from '../components/ui/Layout'
+import { Shell, TurnBanner, ActionHint } from '../components/ui/Layout'
+import PlayerChips from '../components/game/PlayerChips'
+import { QuestTracker } from '../components/game/QuestTracker'
 import { ROLES } from '../constants/roles'
 import { failsRequired } from '../constants/questConfig'
 import VoteCard from '../components/game/VoteCard'
@@ -14,6 +16,7 @@ export default function Mission({ room, me, secret }) {
   const [advanceError, setAdvanceError] = useState('')
   const [voteError, setVoteError] = useState('')
   const [autoSeconds, setAutoSeconds] = useState(4)
+  const [sending, setSending] = useState(false)
   const qi = room.game.currentQuest
   const quest = room.quests[qi]
   const team = quest.team
@@ -39,11 +42,15 @@ export default function Mission({ room, me, secret }) {
   async function vote(v) {
     if (!onTeam || myVote) return
     if (v === 'fail' && !isEvil) return
+    if (sending) return
     setVoteError('')
+    setSending(true)
     try {
       await castMissionVote(room.id, v)
     } catch (e) {
       setVoteError(t.err(e, 'common.voteFailed'))
+    } finally {
+      setSending(false)
     }
   }
 
@@ -80,125 +87,64 @@ export default function Mission({ room, me, secret }) {
     return () => clearTimeout(timer)
   }, [autoSeconds, isOnlineMode, isResultPhase])
 
-  return (
-    <Shell title={t('mission.title', { n: qi + 1 })}>
-      <div className="text-center mb-3">
-        <div className="text-xs text-inkMuted tracking-[0.3em]">{t('mission.knights')}</div>
-        <div className="flex flex-wrap justify-center gap-2 mt-2">
-          {team.map(uid => (
-            <span key={uid} className="chip border-goldBright text-goldBright">{room.players[uid]?.name}</span>
-          ))}
-        </div>
-      </div>
-      <Flourish />
+  const teamPlayers = team.map(uid => ({ uid, ...room.players[uid] })).filter(p => p.name)
+  const waitingFor = teamPlayers.filter(p => !votes[p.uid]).map(p => p.name)
+  const rule = failThreshold === 2 ? t('mission.doubleRule') : t('mission.singleRule')
 
-      <div className="flex-1 flex flex-col items-center justify-center gap-6">
-        {isOnlineMode && (
-          <div className="grid w-full max-w-md grid-cols-3 gap-3">
-            <div className="card-themed !p-3 text-center">
-              <div className="text-[10px] tracking-[0.3em] text-inkMuted">{t('mission.quest')}</div>
-              <div className="mt-2 font-display text-xl text-goldBright">{qi + 1}</div>
-            </div>
-            <div className="card-themed !p-3 text-center">
-              <div className="text-[10px] tracking-[0.3em] text-inkMuted">{t('mission.submitted')}</div>
-              <div className="mt-2 font-display text-xl text-goldBright">{submitted} / {team.length}</div>
-            </div>
-            <div className="card-themed !p-3 text-center">
-              <div className="text-[10px] tracking-[0.3em] text-inkMuted">{t('mission.threshold')}</div>
-              <div className="mt-2 font-display text-xl text-goldBright">{failThreshold}</div>
-            </div>
-          </div>
-        )}
+  const banner = isResultPhase
+    ? { title: missionPassed ? t('mission.success') : t('mission.fail'), detail: rule, active: true, tone: missionPassed ? 'good' : 'evil' }
+    : onTeam && !myVote
+      ? { title: t('mission.yourCard'), detail: isEvil ? t('mission.yourCardEvil') : t('mission.goodOnly'), active: true }
+      : onTeam
+        ? { title: t('mission.cardPlayed'), detail: waitingFor.length ? t('vote.waitingFor', { names: waitingFor.join(', ') }) : '' }
+        : { title: t('mission.underway'), detail: t('mission.silence') }
 
-        {isResultPhase ? (
-          <>
-            <motion.div
-              className="text-center"
-              initial={{ opacity: 0, y: 12, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0.45, ease: 'easeOut' }}
-            >
-              <div className={`font-display text-3xl tracking-[0.35em] ${missionPassed ? 'text-goodGreen' : 'text-evilRed'}`}>
-                {missionPassed ? t('mission.success') : t('mission.fail')}
-              </div>
-              <div className="text-[11px] text-inkMuted tracking-widest mt-2">
-                {failThreshold === 2 ? t('mission.doubleRule') : t('mission.singleRule')}
-              </div>
-            </motion.div>
-            <div className="w-full max-w-md space-y-5">
-              <ResultCardSpread image="/mission_success.png" label={t('mission.successCards')} count={successCount} />
-              <ResultCardSpread image="/mission_fail.png" label={t('mission.failCards')} count={failCount} />
-            </div>
-            {isOnlineMode && (
-              <motion.div
-                className="w-full max-w-md rounded-lg border border-gold/25 bg-black/25 px-4 py-3 text-center"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: 0.45, duration: 0.35 }}
-              >
-                <div className="text-[11px] tracking-[0.3em] text-gold/75">{t('mission.onlineReveal')}</div>
-                <div className="mt-2 text-sm tracking-[0.2em] text-inkMuted">
-                  {isHost
-                    ? `${t('mission.autoContinue')}${autoSeconds > 0 ? ` · ${autoSeconds}s` : ''}`
-                    : t('mission.waitAuto')}
-                </div>
-              </motion.div>
-            )}
-          </>
-        ) : onTeam ? (
-          !myVote ? (
-            <>
-              <div className="text-inkMuted text-xs tracking-[0.3em]">{t('mission.castPrompt')}</div>
-              <div className="grid grid-cols-2 gap-4 w-full max-w-sm">
-                <VoteCard
-                  image="/mission_success.png"
-                  label={t('mission.successLabel')}
-                  hint={t('mission.successHint')}
-                  accentClass="border-goodGreen/70"
-                  onClick={() => vote('success')}
-                />
-                <VoteCard
-                  image="/mission_fail.png"
-                  label={t('mission.failLabel')}
-                  hint={isEvil ? t('mission.failHint') : t('mission.failHintGood')}
-                  accentClass="border-evilRed/70"
-                  disabled={!isEvil}
-                  onClick={() => vote('fail')}
-                />
-              </div>
-              {!isEvil && <div className="text-[11px] text-inkMuted tracking-widest">{t('mission.goodOnly')}</div>}
-              {failThreshold === 2 && (
-                <div className="text-[11px] text-goldBright tracking-widest text-center">
-                  {t('mission.doubleNote')}
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="text-goldBright font-display text-xl tracking-[0.3em]">
-              {t('mission.voted', { n: team.length - submitted })}
-            </div>
-          )
-        ) : (
-          <div className="text-center">
-            <div className="font-display text-xl text-gold tracking-[0.3em] mb-2">{t('mission.underway')}</div>
-            <div className="text-inkMuted text-xs tracking-widest">{t('mission.silence')}</div>
-            <div className="text-goldBright mt-4">{submitted} / {team.length}</div>
-          </div>
-        )}
-      </div>
-      {isResultPhase && (
+  const footer = isResultPhase && (
+    isOnlineMode
+      ? <ActionHint>{isHost ? `${t('mission.autoContinue')}${autoSeconds > 0 ? ` · ${autoSeconds}s` : ''}` : t('mission.waitAuto')}</ActionHint>
+      : isHost ? (
         <>
-          {!isOnlineMode && (isHost ? (
-            <button className="btn-primary w-full mt-4" disabled={advancing} onClick={continueNext}>
-              {advancing ? t('common.advancing') : t('common.continue')}
-            </button>
-          ) : (
-            <div className="text-center text-[11px] text-inkMuted tracking-widest mt-4">{t('common.waitHostContinue')}</div>
-          ))}
-          {advanceError && <div className="text-center text-sm text-evilRed mt-3">{advanceError}</div>}
+          <button className="btn-primary w-full py-3.5 text-base" disabled={advancing} onClick={continueNext}>
+            {advancing ? t('common.advancing') : t('common.continue')}
+          </button>
+          {advanceError && <ActionHint tone="error">{advanceError}</ActionHint>}
         </>
-      )}
-      {!!voteError && <div className="text-center text-sm text-evilRed mt-3">{voteError}</div>}
+      ) : <ActionHint>{t('common.waitHostContinue')}</ActionHint>
+  )
+
+  return (
+    <Shell title={t('mission.title', { n: qi + 1 })} footer={footer}>
+      <QuestTracker room={room} />
+      <div className="mt-4"><TurnBanner {...banner} /></div>
+
+      <div className="flex flex-1 flex-col items-center gap-6 pt-5">
+        {isResultPhase ? (
+          <motion.div className="w-full max-w-md space-y-5"
+            initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: 'easeOut' }}>
+            <ResultCardSpread image="/mission_success.png" label={t('mission.successCards')} count={successCount} />
+            <ResultCardSpread image="/mission_fail.png" label={t('mission.failCards')} count={failCount} />
+          </motion.div>
+        ) : onTeam && !myVote ? (
+          <>
+            <div className="grid w-full max-w-sm grid-cols-2 gap-4">
+              <VoteCard image="/mission_success.png" label={t('mission.successLabel')} hint={t('mission.successHint')}
+                accentClass="border-goodGreen/70" disabled={sending} onClick={() => vote('success')} />
+              <VoteCard image="/mission_fail.png" label={t('mission.failLabel')} hint={isEvil ? t('mission.failHint') : t('mission.failHintGood')}
+                accentClass="border-evilRed/70" disabled={!isEvil || sending} onClick={() => vote('fail')} />
+            </div>
+            {failThreshold === 2 && <ActionHint>{t('mission.doubleNote')}</ActionHint>}
+          </>
+        ) : null}
+        {sending && <ActionHint>{t('vote.sending')}</ActionHint>}
+        {!!voteError && <ActionHint tone="error">{voteError}</ActionHint>}
+
+        {!isResultPhase && (
+          <section className="w-full">
+            <h2 className="mb-2 text-center text-[13px] text-inkMuted">{t('mission.progress', { n: submitted, total: team.length })}</h2>
+            <PlayerChips players={teamPlayers} doneUids={Object.keys(votes)} meUid={me?.uid} />
+          </section>
+        )}
+      </div>
     </Shell>
   )
 }

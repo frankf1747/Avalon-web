@@ -18,7 +18,9 @@ export default function Lady({ room, me }) {
   const result = room.game.ladyResult
 
   return (
-    <Shell title={t('lady.title')}>
+    <Shell title={t('lady.title')} footer={target && isHolder && (
+      <button className="btn-primary w-full py-3.5 text-base" onClick={() => closeLady(room.id)}>{t('lady.pass')}</button>
+    )}>
       <Flourish />
       <div className="flex-1 flex flex-col items-center justify-center gap-4">
         <div className="text-6xl">🜄</div>
@@ -48,9 +50,6 @@ export default function Lady({ room, me }) {
               </div>
             ) : (
               <div className="text-inkMuted text-xs tracking-widest">{t('lady.done')}</div>
-            )}
-            {isHolder && (
-              <button className="btn-primary mt-4" onClick={() => closeLady(room.id)}>{t('lady.pass')}</button>
             )}
           </>
         )}

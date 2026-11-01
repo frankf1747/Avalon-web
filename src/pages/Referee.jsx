@@ -1,60 +1,237 @@
-import { useMemo } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
+import QRCode from 'qrcode'
 import { useRoom } from '../hooks/useRoom'
 import { useEvents } from '../hooks/useEvents'
-import { ROLES } from '../constants/roles'
+import { ROLES, ROLE_ORDER } from '../constants/roles'
 import { QUEST_PLAYER_COUNT, failsRequired } from '../constants/questConfig'
 import { QuestBadge } from '../components/game/QuestBadge'
 import ResultCardSpread from '../components/game/ResultCardSpread'
+import RoundTable from '../components/game/RoundTable'
+import PlayerChips from '../components/game/PlayerChips'
+import { inviteUrl } from '../utils/invite'
 import { useT } from '../i18n'
+import Avatar from '../components/game/Avatar'
 
-function RoundTableDiagram({ players, leaderIdx, nominated, room }) {
-  const t = useT()
-  const radius = 112
-  const center = 132
+/* The narrator view: an iPad (or laptop) in the middle of the table.
+   Before the game it is a join screen, with a code big enough to read
+   across the room and a QR code. Once play starts the code shrinks into
+   the header and the screen follows the phase: quests and the table on
+   one side, what is happening right now on the other. It never shows a
+   secret role until the host reveals them at the end. */
+
+function useQr(url) {
+  const [src, setSrc] = useState(null)
+  useEffect(() => {
+    QRCode.toDataURL(url, { margin: 1, width: 360, color: { dark: '#14112a', light: '#f0e2b5' } })
+      .then(setSrc).catch(() => setSrc(null))
+  }, [url])
+  return src
+}
+
+// Size the round table to the space it actually has (iPad portrait vs landscape).
+function useWidth() {
+  const ref = useRef(null)
+  const [w, setW] = useState(0)
+  useEffect(() => {
+    if (!ref.current) return
+    const ro = new ResizeObserver(([e]) => setW(e.contentRect.width))
+    ro.observe(ref.current)
+    return () => ro.disconnect()
+  }, [])
+  return [ref, w]
+}
+
+function Card({ title, children, className = '' }) {
+  return (
+    <section className={`rounded-xl border border-gold/30 bg-[linear-gradient(160deg,#1f1a2e_0%,#12101e_60%,#0b0917_100%)] p-5 shadow-card ${className}`}>
+      {title && <h2 className="mb-3 text-[15px] font-semibold text-gold">{title}</h2>}
+      {children}
+    </section>
+  )
+}
+
+function Lobby({ room, players, t }) {
+  const url = inviteUrl(room.id)
+  const qr = useQr(url)
+  const host = players.find(p => p.uid === room.hostUid)
+  const need = Math.max(0, 5 - players.length)
+  const roles = ROLE_ORDER.map(rid => [rid, room.config.roles.filter(r => r === rid).length]).filter(([, n]) => n > 0)
 
   return (
-    <div className="mt-6">
-      <div className="text-xs tracking-[0.3em] text-gold/80 mb-3 text-center">{t('ref.seats')}</div>
-      <div className="relative mx-auto w-[264px] h-[264px]">
-        <div className="absolute inset-[44px] rounded-full border border-gold/25 bg-[radial-gradient(circle,rgba(201,168,76,0.08),transparent_70%)]" />
-        <div className="absolute inset-[88px] rounded-full border border-gold/20 flex items-center justify-center">
-          <div className="text-center">
-            <div className="font-display text-goldBright text-lg tracking-[0.3em]">{t('table.title')}</div>
-            <div className="text-[10px] text-inkMuted tracking-[0.3em] mt-1">{t('ref.tableHint')}</div>
-          </div>
+    <main className="mx-auto grid min-h-screen max-w-6xl items-center gap-10 px-8 py-16 lg:grid-cols-[1.1fr_1fr]">
+      <div className="text-center lg:text-left">
+        <div className="font-display text-3xl text-goldBright">⚜ {t('app.name')}</div>
+        <h1 className="mt-8 text-2xl text-ink/90">{t('ref.joinTitle')}</h1>
+        <div className="mt-5 text-[15px] text-inkMuted">{t('ref.roomCode')}</div>
+        <div className="font-mono text-7xl font-semibold tracking-[0.15em] text-goldBright xl:text-8xl">{room.id}</div>
+        <div className="mt-8 flex flex-col items-center justify-center gap-6 sm:flex-row lg:justify-start">
+          {qr && <img src={qr} alt={t('ref.qrAlt')} className="h-44 w-44 shrink-0 rounded-xl border-4 border-gold/40" />}
+          <p className="max-w-xs text-[16px] leading-relaxed text-ink/75">{t('ref.joinHow', { host: window.location.host })}</p>
         </div>
+      </div>
 
-        {players.map((p, i) => {
-          const angle = (-Math.PI / 2) + (i / players.length) * Math.PI * 2
-          const x = center + Math.cos(angle) * radius
-          const y = center + Math.sin(angle) * radius
-          const isLeader = i === leaderIdx && ['discuss', 'nominate', 'vote', 'voteResult'].includes(room.phase)
-          const isNominated = nominated.has(p.uid)
-          const isSpeaker = i === (room.game.currentSpeakerIndex ?? -1) && room.phase === 'discuss'
+      <Card title={t('ref.joined', { n: players.length })}>
+        <ul className="grid grid-cols-2 gap-3">
+          {players.map(p => (
+            <li key={p.uid} className="flex items-center gap-3 rounded-lg border border-gold/25 bg-black/25 px-3 py-2.5 animate-fadeUp">
+              <Avatar player={p} className="h-12 w-12 text-lg" />
+              <span className="truncate text-lg">{p.name}</span>
+            </li>
+          ))}
+          {Array.from({ length: Math.max(0, 5 - players.length) }, (_, i) => (
+            <li key={`empty-${i}`} className="h-[60px] rounded-lg border border-dashed border-gold/20" aria-hidden="true" />
+          ))}
+        </ul>
+        {roles.length > 0 && (
+          <ul className="mt-5 flex flex-wrap gap-2">
+            {roles.map(([rid, n]) => (
+              <li key={rid} className={`rounded-full border px-3 py-1 text-sm ${ROLES[rid].side === 'evil' ? 'border-evilRed/60 text-evilRed' : 'border-goodGreen/60 text-goodGreen'}`}>
+                {t(`role.${rid}`)}{n > 1 ? ` ×${n}` : ''}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-5 text-[15px] text-inkMuted">
+          {need > 0 ? t('ref.needMore', { n: need }) : t('lobby.waitHostName', { name: host?.name || '' })}
+        </p>
+      </Card>
+    </main>
+  )
+}
 
+function QuestTrack({ room, players, t }) {
+  const sizes = QUEST_PLAYER_COUNT[players.length] || QUEST_PLAYER_COUNT[5]
+  const qi = room.game.currentQuest
+  const rej = room.game.rejectedCount || 0
+  return (
+    <div>
+      <div className="flex justify-between gap-2">
+        {sizes.map((n, i) => {
+          const state = room.quests[i]?.result || (i === qi ? 'current' : 'pending')
           return (
-            <div
-              key={p.uid}
-              className="absolute -translate-x-1/2 -translate-y-1/2"
-              style={{ left: x, top: y }}
-            >
-              <div className={`w-14 h-14 rounded-full border flex items-center justify-center font-display text-sm relative
-                ${isSpeaker ? 'border-sky-300 bg-sky-300/15' :
-                  isLeader ? 'border-goldBright bg-goldBright/20 shadow-gold' :
-                  isNominated ? 'border-goodGreen bg-goodGreen/15' :
-                  'border-gold/25 bg-black/30'}`}>
-                {p.name.slice(0, 1)}
-                {isLeader && <span className="absolute -top-4 text-[11px] text-goldBright tracking-widest">{t('common.leader')}</span>}
-                {isNominated && <span className="absolute -bottom-4 text-[11px] text-goodGreen tracking-widest">{t('common.onQuest')}</span>}
-                {isSpeaker && <span className="absolute -bottom-4 text-[11px] text-sky-300 tracking-widest">{t('common.speaking')}</span>}
-              </div>
+            <div key={i} className="flex flex-col items-center gap-1.5">
+              <QuestBadge state={state} label={n} size="lg" />
+              <span className="text-[13px] text-inkMuted">{failsRequired(players.length, i) === 2 ? t('quest.doubleFail') : t('ref.questShort', { n: i + 1 })}</span>
             </div>
           )
         })}
       </div>
+      <div className="mt-4 flex items-center gap-3 text-[14px] text-inkMuted">
+        <span>{t('quest.rejected')}</span>
+        <span className="flex flex-1 gap-1.5">
+          {[0, 1, 2, 3, 4].map(i => (
+            <span key={i} className={`h-2.5 flex-1 rounded-full ${i < rej ? (rej >= 4 ? 'bg-evilRed animate-flicker' : 'bg-gold') : 'border border-gold/30'}`} />
+          ))}
+        </span>
+        <span className={rej >= 4 ? 'text-evilRed' : ''}>{rej}/5</span>
+      </div>
     </div>
   )
+}
+
+function Names({ uids, room }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {uids.map(uid => <span key={uid} className="rounded-full border border-goodGreen/60 bg-goodGreen/10 px-3 py-1 text-base">{room.players[uid]?.name}</span>)}
+    </div>
+  )
+}
+
+function PhasePanel({ room, players, t }) {
+  const qi = room.game.currentQuest
+  const quest = room.quests[qi] || {}
+  const team = quest.team || []
+  const leader = players[room.game.currentLeaderIndex]
+  const need = (QUEST_PLAYER_COUNT[players.length] || QUEST_PLAYER_COUNT[5])[qi]
+  const big = 'font-display text-3xl text-goldBright'
+
+  switch (room.phase) {
+    case 'roleReveal':
+      return <>
+        <p className={big}>{t('ref.checkingRoles')}</p>
+        <PlayerChips className="mt-5 !justify-start" players={players} doneUids={players.filter(p => p.isReady).map(p => p.uid)} />
+      </>
+    case 'night':
+      return <><p className={big}>🌙 {t('ref.nightTitle')}</p><p className="mt-3 text-lg text-ink/75">{t('ref.nightBody')}</p></>
+    case 'discuss': {
+      const speaker = players[room.game.currentSpeakerIndex ?? room.game.currentLeaderIndex]
+      const draft = room.game.nominatedTeam || []
+      return <>
+        <p className="text-[15px] text-inkMuted">{t('ref.speaker')}</p>
+        <p className="font-display text-5xl text-sky-300">{speaker?.name}</p>
+        <p className="mt-2 text-[15px] text-inkMuted">{t('ref.spoken', { i: Math.min((room.game.discussionCount || 0) + 1, players.length), n: players.length })}</p>
+        <p className="mt-5 text-lg text-ink/80">{t('discuss.leaderWillPick', { name: leader?.name, need })}</p>
+        {draft.length > 0 && <div className="mt-3"><Names uids={draft} room={room} /></div>}
+      </>
+    }
+    case 'nominate':
+      return <><p className={big}>{t('ref.nominating', { name: leader?.name })}</p><p className="mt-3 text-lg text-ink/75">{t('nominate.waitDetail', { need })}</p></>
+    case 'vote': {
+      const voted = Object.keys(quest.approveVotes || {})
+      return <>
+        <p className="text-[15px] text-inkMuted">{t('vote.teamBy', { leader: leader?.name || '' })}</p>
+        <div className="mt-2"><Names uids={team} room={room} /></div>
+        <p className="mt-6 text-lg text-ink/85">{t('vote.progress', { n: voted.length, total: players.length })}</p>
+        <PlayerChips className="mt-3 !justify-start" players={players} doneUids={voted} />
+      </>
+    }
+    case 'voteResult': {
+      const v = Object.values(quest.approveVotes || {})
+      const a = v.filter(x => x === 'approve').length, r = v.length - a
+      return <>
+        <p className={`font-display text-3xl ${a > r ? 'text-goodGreen' : 'text-evilRed'}`}>{a > r ? t('vote.passed') : t('vote.failed')}</p>
+        <div className="mt-4 space-y-4">
+          <ResultCardSpread image="/nominate_success.png" label={t('vote.approveCards')} count={a} compact />
+          <ResultCardSpread image="/nominate_fail.png" label={t('vote.rejectCards')} count={r} compact />
+        </div>
+      </>
+    }
+    case 'mission': {
+      const played = Object.keys(quest.missionVotes || {})
+      const teamPlayers = team.map(uid => ({ uid, ...room.players[uid] }))
+      return <>
+        <p className={big}>{t('mission.underway')}</p>
+        <p className="mt-2 text-lg text-ink/75">{t('mission.progress', { n: played.length, total: team.length })}</p>
+        <PlayerChips className="mt-4 !justify-start" players={teamPlayers} doneUids={played} />
+      </>
+    }
+    case 'missionResult': {
+      const v = Object.values(quest.missionVotes || {})
+      const f = v.filter(x => x === 'fail').length
+      const ok = f < failsRequired(players.length, qi)
+      return <>
+        <p className={`font-display text-3xl ${ok ? 'text-goodGreen' : 'text-evilRed'}`}>{ok ? t('mission.success') : t('mission.fail')}</p>
+        <div className="mt-4 space-y-4">
+          <ResultCardSpread image="/mission_success.png" label={t('mission.successCards')} count={v.length - f} compact />
+          <ResultCardSpread image="/mission_fail.png" label={t('mission.failCards')} count={f} compact />
+        </div>
+      </>
+    }
+    case 'lady':
+      return <p className={big}>🜄 {t('ref.ladyBody', { name: room.players[room.game.ladyHolderUid]?.name || '' })}</p>
+    case 'assassin':
+      return <p className={big}>🗡 {t('assassin.waiting')}</p>
+    case 'end': {
+      const good = room.game.winner === 'good'
+      return <>
+        <p className={`font-display text-4xl ${good ? 'text-goodGreen' : 'text-evilRed'}`}>{good ? t('end.goodWins') : t('end.evilWins')}</p>
+        {room.game.endRevealOpen ? (
+          <ul className="mt-5 grid grid-cols-2 gap-2">
+            {players.map(p => {
+              const rid = room.assignment?.[p.uid]
+              return <li key={p.uid} className="rounded-lg border border-gold/20 bg-black/25 px-3 py-2">
+                <div className="text-lg">{p.name}</div>
+                {rid && <div className={`text-sm ${ROLES[rid].side === 'evil' ? 'text-evilRed' : 'text-goodGreen'}`}>{t(`role.${rid}`)}</div>}
+              </li>
+            })}
+          </ul>
+        ) : <p className="mt-3 text-lg text-ink/75">{t('end.waitReveal')}</p>}
+      </>
+    }
+    default:
+      return null
+  }
 }
 
 export default function Referee() {
@@ -62,164 +239,64 @@ export default function Referee() {
   const { room } = useRoom(roomId)
   const events = useEvents(roomId, 40)
   const t = useT()
+  const [tableRef, tableWidth] = useWidth()
 
-  if (!room) return <div className="min-h-screen flex items-center justify-center text-gold tracking-widest">{t('ref.connecting', { id: roomId })}</div>
+  if (!room) return <div className="flex min-h-screen items-center justify-center text-lg text-gold">{t('ref.connecting', { id: roomId })}</div>
 
   const players = Object.entries(room.players).map(([uid, p]) => ({ uid, ...p })).sort((a, b) => a.order - b.order)
+
+  if (room.phase === 'lobby') return <Lobby room={room} players={players} t={t} />
+
   const qi = room.game.currentQuest
-  const sizes = QUEST_PLAYER_COUNT[players.length] || QUEST_PLAYER_COUNT[5]
-  const leaderIdx = room.game.currentLeaderIndex
-  const nominated = new Set(room.game.nominatedTeam || [])
-  const currentQuest = room.quests[qi] || {}
-  const approveVotes = currentQuest.approveVotes || {}
-  const missionVotes = currentQuest.missionVotes || {}
-  const rejCount = room.game.rejectedCount || 0
-  const approveCount = Object.values(approveVotes).filter(v => v === 'approve').length
-  const rejectCount = Object.values(approveVotes).filter(v => v === 'reject').length
-  const approvalSubmitted = Object.keys(approveVotes).length
-  const missionSubmitted = Object.keys(missionVotes).length
-  const missionFails = Object.values(missionVotes).filter(v => v === 'fail').length
+  const tableSize = Math.min(560, Math.max(320, tableWidth))
 
   return (
-    <div className="min-h-screen w-full text-ink p-5 pt-12">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-gold/30 pb-3">
-        <div className="flex items-center gap-4">
-          <span className="font-display text-2xl text-goldBright tracking-[0.4em]">⚜ {t('app.name')}</span>
-          <span className="text-inkMuted text-xs tracking-[0.3em]">{t('ref.room')} <span className="font-mono text-goldBright">{room.id}</span></span>
+    <div className="mx-auto min-h-screen max-w-7xl px-6 pb-8 pt-14 text-ink">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-gold/30 pb-4">
+        <div>
+          <div className="font-display text-xl text-gold">⚜ {t('app.name')} · {t('ref.questN', { n: qi + 1 })}</div>
+          <h1 className="mt-1 font-display text-4xl text-goldBright">{t(`phase.${room.phase}`)}</h1>
         </div>
-        <div className="text-right">
-          <div className="font-display text-2xl text-goldBright tracking-[0.4em]">{t(`phase.${room.phase}`)}</div>
-          <div className="text-xs text-inkMuted tracking-[0.3em]">{t('ref.questN', { n: qi + 1 })}</div>
+        <div className="rounded-full border border-gold/40 px-4 py-1.5 text-[15px] text-inkMuted">
+          {t('ref.room')} <span className="font-mono text-lg text-goldBright">{room.id}</span>
         </div>
-      </div>
+      </header>
 
-      {/* Body: 3 columns */}
-      <div className="grid grid-cols-3 gap-4 mt-4" style={{ gridTemplateRows: 'auto auto' }}>
-        {/* Players */}
-        <section className="card-themed">
-          <div className="text-xs tracking-[0.3em] text-gold/80 mb-3">{t('ref.players')}</div>
-          <div className="flex flex-col gap-1.5">
-            {players.map((p, i) => {
-              const isLeader = i === leaderIdx && ['discuss', 'nominate', 'vote'].includes(room.phase)
-              const isNominated = nominated.has(p.uid)
-              const isSpeaker = i === (room.game.currentSpeakerIndex ?? -1) && room.phase === 'discuss'
-              return (
-                <div key={p.uid} className={`flex items-center gap-2 px-2 py-1.5 rounded-sm border
-                  ${isSpeaker ? 'border-sky-300 bg-sky-300/15' :
-                    isLeader ? 'border-goldBright bg-goldBright/15' :
-                    isNominated ? 'border-gold/60 bg-gold/10' : 'border-gold/20 bg-black/20'}`}>
-                  <span className="text-inkMuted w-5 text-right text-xs">{i + 1}</span>
-                  <div className="w-7 h-7 rounded-full bg-gradient-to-br from-gold to-goldBright text-night flex items-center justify-center font-display text-xs">
-                    {p.name.slice(0, 1)}
-                  </div>
-                  <span className="flex-1 text-sm truncate">{p.name}</span>
-                  {isLeader && <span className="text-xs text-goldBright">👑</span>}
-                  {isSpeaker && <span className="text-xs text-sky-300">🎙</span>}
-                  {isNominated && <span className="text-xs text-goldBright">⚔</span>}
-                  {p.isReady && room.phase === 'roleReveal' && <span className="text-xs text-goodGreen">✓</span>}
-                  {p.uid === room.game.ladyHolderUid && <span className="text-xs">🜄</span>}
-                </div>
-              )
-            })}
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1.15fr_1fr]">
+        <Card>
+          <QuestTrack room={room} players={players} t={t} />
+          <div ref={tableRef} className="mt-6 flex justify-center">
+            {tableWidth > 0 && (
+              <RoundTable
+                players={players}
+                leaderIdx={room.game.currentLeaderIndex}
+                currentSpeakerIdx={room.game.currentSpeakerIndex}
+                nominatedUids={room.phase === 'discuss' || room.phase === 'nominate' ? (room.game.nominatedTeam || []) : (room.quests[qi]?.team || [])}
+                phase={room.phase}
+                size={tableSize}
+                centerTitle={t('table.title')}
+              />
+            )}
           </div>
-        </section>
+        </Card>
 
-        {/* Quest board + rejection */}
-        <section className="card-themed">
-          <div className="text-xs tracking-[0.3em] text-gold/80 mb-3">{t('ref.quests')}</div>
-          <div className="flex gap-2 items-end justify-center">
-            {sizes.map((n, i) => {
-              const q = room.quests[i]
-              const state = q?.result || (i === qi ? 'current' : 'pending')
-              return (
-                <div key={i} className="flex flex-col items-center gap-1">
-                  <QuestBadge state={state} label={n} size="lg" />
-                  <div className="text-[10px] text-inkMuted tracking-widest min-h-[14px]">
-                    {failsRequired(players.length, i) === 2 ? t('ref.protected') : ''}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          <div className="mt-6">
-            <div className="text-xs tracking-[0.3em] text-gold/80 mb-2">{t('ref.rejects')}</div>
-            <div className="flex gap-1">
-              {[0,1,2,3,4].map(i => (
-                <div key={i} className={`flex-1 h-3 rounded-sm border ${i < rejCount ? (rejCount >= 4 ? 'bg-evilRed border-evilRed animate-flicker' : 'bg-gold border-gold') : 'border-gold/30'}`} />
+        <div className="flex flex-col gap-6">
+          <Card><PhasePanel room={room} players={players} t={t} /></Card>
+          <Card title={t('ref.log')} className="flex-1">
+            <ul className="max-h-72 space-y-1.5 overflow-y-auto text-[15px]">
+              {events.map(e => (
+                <li key={e.id} className="flex gap-3 text-ink/85">
+                  <span className="shrink-0 tabular-nums text-inkMuted">{e.timestamp?.toDate?.().toLocaleTimeString?.(t.lang === 'zh' ? 'zh-CN' : 'en-US', { hour: 'numeric', minute: '2-digit' }) || '…'}</span>
+                  <span>{t.event(e)}</span>
+                </li>
               ))}
-            </div>
-            <div className="text-center text-xs text-inkMuted mt-1 tracking-widest">{rejCount} / 5</div>
-          </div>
-          <RoundTableDiagram players={players} leaderIdx={leaderIdx} nominated={nominated} room={room} />
-        </section>
-
-        {/* Vote status */}
-        <section className="card-themed">
-          <div className="text-xs tracking-[0.3em] text-gold/80 mb-3">{t('ref.voteStatus')}</div>
-          {room.phase === 'discuss' ? (
-            <div className="text-center">
-              <div className="text-xs tracking-[0.3em] text-inkMuted mb-2">{t('ref.speaker')}</div>
-              <div className="font-display text-2xl text-sky-300">
-                {players[room.game.currentSpeakerIndex ?? room.game.currentLeaderIndex]?.name || '...'}
-              </div>
-              <div className="text-[11px] text-inkMuted tracking-widest mt-2">
-                {t('ref.spoken', { i: (room.game.discussionCount || 0) + 1, n: players.length })}
-              </div>
-            </div>
-          ) : room.phase === 'vote' ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-sm border border-gold/30 bg-black/20 p-3 text-center">
-                <div className="text-xs tracking-[0.3em] text-inkMuted mb-2">{t('vote.voted')}</div>
-                <div className="font-display text-2xl text-goldBright">{approvalSubmitted}</div>
-              </div>
-              <div className="rounded-sm border border-gold/30 bg-black/20 p-3 text-center">
-                <div className="text-xs tracking-[0.3em] text-inkMuted mb-2">{t('vote.pending')}</div>
-                <div className="font-display text-2xl text-goldBright">{players.length - approvalSubmitted}</div>
-              </div>
-            </div>
-          ) : room.phase === 'voteResult' ? (
-            <div className="space-y-4">
-              <ResultCardSpread image="/nominate_success.png" label={t('vote.approveCards')} count={approveCount} compact />
-              <ResultCardSpread image="/nominate_fail.png" label={t('vote.rejectCards')} count={rejectCount} compact />
-            </div>
-          ) : room.phase === 'mission' ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-sm border border-gold/30 bg-black/20 p-3 text-center">
-                <div className="text-xs tracking-[0.3em] text-inkMuted mb-2">{t('ref.sealed')}</div>
-                <div className="font-display text-2xl text-goldBright">{missionSubmitted}</div>
-              </div>
-              <div className="rounded-sm border border-gold/30 bg-black/20 p-3 text-center">
-                <div className="text-xs tracking-[0.3em] text-inkMuted mb-2">{t('ref.unsealed')}</div>
-                <div className="font-display text-2xl text-goldBright">{(currentQuest.team || []).length - missionSubmitted}</div>
-              </div>
-            </div>
-          ) : room.phase === 'missionResult' ? (
-            <div className="space-y-4">
-              <ResultCardSpread image="/mission_success.png" label={t('mission.successCards')} count={missionSubmitted - missionFails} compact />
-              <ResultCardSpread image="/mission_fail.png" label={t('mission.failCards')} count={missionFails} compact />
-            </div>
-          ) : (
-            <div className="text-inkMuted text-xs tracking-[0.3em]">{t('ref.noVote')}</div>
-          )}
-        </section>
-
-        {/* Event log — spans full width */}
-        <section className="card-themed col-span-3 max-h-48 overflow-y-auto">
-          <div className="text-xs tracking-[0.3em] text-gold/80 mb-2">{t('ref.log')}</div>
-          <ul className="text-sm space-y-1 font-mono">
-            {events.map(e => (
-              <li key={e.id} className="text-ink/80">
-                <span className="text-inkMuted">[{e.timestamp?.toDate?.().toLocaleTimeString?.(t.lang === 'zh' ? 'zh-CN' : 'en-US') || '…'}]</span>{' '}
-                {t.event(e)}
-              </li>
-            ))}
-            {events.length === 0 && <li className="text-inkMuted">{t('ref.waitEvents')}</li>}
-          </ul>
-        </section>
+              {events.length === 0 && <li className="text-inkMuted">{t('ref.waitEvents')}</li>}
+            </ul>
+          </Card>
+        </div>
       </div>
 
-      <div className="text-center text-[10px] text-inkMuted tracking-[0.4em] mt-4">{t('ref.footer')}</div>
+      <p className="mt-6 text-center text-[13px] text-inkMuted">{t('ref.footer')}</p>
     </div>
   )
 }

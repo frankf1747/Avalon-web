@@ -15,7 +15,7 @@ export default {
       },
       fontFamily: {
         serif: ['"Noto Serif SC"', 'serif'],
-        display: ['"Ma Shan Zheng"', '"Noto Serif SC"', 'serif'],
+        display: ['"Noto Serif SC"', 'serif'],
       },
       boxShadow: {
         gold: '0 0 16px rgba(201,168,76,0.35)',

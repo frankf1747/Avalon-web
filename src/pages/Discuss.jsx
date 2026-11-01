@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { advanceDiscussion, setDraftNomination } from '../utils/roomApi'
-import { Shell, Flourish } from '../components/ui/Layout'
+import { Shell, TurnBanner, ActionHint } from '../components/ui/Layout'
 import RoundTable from '../components/game/RoundTable'
 import { useEvents } from '../hooks/useEvents'
 import { QuestTracker } from '../components/game/QuestTracker'
@@ -61,61 +61,60 @@ export default function Discuss({ room, me }) {
     }
   }
 
-  return (
-    <Shell title={t('discuss.title', { n: room.game.currentQuest + 1 })}>
-      <QuestTracker room={room} />
-      <div className="text-center mb-3">
-        <div className="text-xs text-inkMuted tracking-[0.3em] mt-3">{t('discuss.order')}</div>
-        <div className="text-xs text-inkMuted tracking-widest mt-1">
-          {t('discuss.status', { need, sel: nominatedTeam.length, left: remaining })}
-        </div>
-      </div>
-      <Flourish className="my-4" />
+  const leader = players[room.game.currentLeaderIndex]
+  const picked = nominatedTeam.length
+  const banner = isLeader
+    ? { title: t('discuss.youLead'), detail: t('discuss.youLeadDetail', { need, sel: picked }), active: true }
+    : isSpeaker
+      ? { title: t('discuss.yourTurn'), detail: t('discuss.yourTurnDetail'), active: true, tone: 'sky' }
+      : { title: t('discuss.isSpeaking', { name: currentSpeaker?.name }), detail: t('discuss.leaderWillPick', { name: leader?.name, need }) }
 
-      <div className="flex-1 flex flex-col items-center justify-center gap-4">
+  const footer = isSpeaker && (
+    <>
+      <button className="btn-primary w-full py-3.5 text-base" disabled={busy || (isLeader && picked !== need)} onClick={next}>
+        {busy ? t('common.advancing') : (remaining === 0 ? t('discuss.toNominate') : isLeader ? t('discuss.leaderNext') : t('discuss.next'))}
+      </button>
+      {err
+        ? <ActionHint tone="error">{err}</ActionHint>
+        : isLeader && picked !== need && <ActionHint>{t('discuss.pickMore', { n: need - picked })}</ActionHint>}
+    </>
+  )
+
+  return (
+    <Shell title={t('discuss.title', { n: room.game.currentQuest + 1 })} footer={footer}>
+      <QuestTracker room={room} />
+      <div className="mt-4">
+        <TurnBanner {...banner} />
+      </div>
+
+      <div className="flex flex-col items-center gap-5 pt-5">
         <RoundTable
           players={players}
           leaderIdx={room.game.currentLeaderIndex}
           currentSpeakerIdx={speakerIndex}
           nominatedUids={nominatedTeam}
           phase={room.phase}
-          size={320}
-          centerTitle={currentSpeaker?.name || '...'}
-          centerSubtitle=""
-          showLeaderLabel={false}
+          size={340}
+          meUid={me?.uid}
+          centerTitle={t('discuss.teamCount', { sel: picked, need })}
+          centerSubtitle={t('discuss.turn', { i: Math.min(discussionCount + 1, players.length), n: players.length })}
           onSeatClick={canDraftTeam ? toggleDraft : undefined}
         />
 
-        <div className="w-full card-themed !p-4">
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-[11px] tracking-[0.3em] text-gold/80">{t('discuss.log')}</div>
-            <div className="text-[11px] tracking-[0.24em] text-inkMuted">
-              {t('discuss.turn', { i: Math.min(discussionCount + 1, players.length), n: players.length })}
-            </div>
-          </div>
-          <div className="mt-3 space-y-2">
+        <section className="w-full">
+          <h2 className="mb-2 text-sm font-semibold text-gold">{t('discuss.log')}</h2>
+          <ul className="space-y-1.5">
             {events.map((event) => (
-              <div key={event.id} className="rounded-sm border border-gold/15 bg-black/15 px-3 py-2.5 text-sm text-ink/85">
+              <li key={event.id} className="rounded-md border border-gold/15 bg-black/20 px-3 py-2 text-[14px] text-ink/85">
                 {t.event(event)}
-              </div>
+              </li>
             ))}
             {events.length === 0 && (
-              <div className="rounded-sm border border-gold/15 bg-black/15 px-3 py-2.5 text-sm text-inkMuted">
-                {t('discuss.waitLog')}
-              </div>
+              <li className="rounded-md border border-gold/15 bg-black/20 px-3 py-2 text-[14px] text-inkMuted">{t('discuss.waitLog')}</li>
             )}
-          </div>
-        </div>
+          </ul>
+        </section>
       </div>
-
-      {isSpeaker ? (
-        <button className="btn-primary w-full mt-4" disabled={busy} onClick={next}>
-          {busy ? t('common.advancing') : (remaining === 0 ? t('discuss.toNominate') : isLeader ? t('discuss.leaderNext') : t('discuss.next'))}
-        </button>
-      ) : (
-        <div className="text-center text-[11px] text-inkMuted tracking-widest mt-4">{t('discuss.waitSpeaker', { name: currentSpeaker?.name })}</div>
-      )}
-      {!!err && <div className="text-center text-sm text-evilRed mt-3">{err}</div>}
     </Shell>
   )
 }

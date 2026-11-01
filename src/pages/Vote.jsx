@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import { castApprovalVote, advanceResultPhaseFromRoom } from '../utils/roomApi'
-import { Shell, Flourish } from '../components/ui/Layout'
+import { Shell, TurnBanner, ActionHint } from '../components/ui/Layout'
 import VoteCard from '../components/game/VoteCard'
 import ResultCardSpread from '../components/game/ResultCardSpread'
+import PlayerChips from '../components/game/PlayerChips'
+import { QuestTracker } from '../components/game/QuestTracker'
 import { useT } from '../i18n'
 
 export default function Vote({ room, me }) {
@@ -10,6 +12,7 @@ export default function Vote({ room, me }) {
   const [advancing, setAdvancing] = useState(false)
   const [advanceError, setAdvanceError] = useState('')
   const [voteError, setVoteError] = useState('')
+  const [sending, setSending] = useState(null)
   const players = useMemo(
     () => Object.entries(room.players).map(([uid, p]) => ({ uid, ...p })).sort((a, b) => a.order - b.order),
     [room.players]
@@ -18,22 +21,26 @@ export default function Vote({ room, me }) {
   const team = room.quests[qi]?.team || []
   const votes = room.quests[qi]?.approveVotes || {}
   const myVote = votes[me?.uid]
-  const votedCount = Object.keys(votes).length
-  const allIn = votedCount >= players.length
+  const votedUids = Object.keys(votes)
   const isResultPhase = room.phase === 'voteResult'
   const approveCount = Object.values(votes).filter(v => v === 'approve').length
   const rejectCount = Object.values(votes).filter(v => v === 'reject').length
   const passed = approveCount > rejectCount
   const isHost = me?.uid === room.hostUid
-  const remainingCount = players.length - votedCount
+  const leader = players[room.game.currentLeaderIndex]
+  const waitingFor = players.filter(p => !votes[p.uid]).map(p => p.name)
+  const rejectsLeft = 5 - (room.game.rejectedCount || 0)
 
   async function vote(v) {
-    if (myVote) return
+    if (myVote || sending) return
     setVoteError('')
+    setSending(v)
     try {
       await castApprovalVote(room.id, v)
     } catch (e) {
       setVoteError(t.err(e, 'common.voteFailed'))
+    } finally {
+      setSending(null)
     }
   }
   async function continueNext() {
@@ -49,82 +56,64 @@ export default function Vote({ room, me }) {
     }
   }
 
+  const banner = isResultPhase
+    ? { title: passed ? t('vote.passed') : t('vote.failed'), detail: t('vote.tally', { a: approveCount, r: rejectCount }), active: true, tone: passed ? 'good' : 'evil' }
+    : myVote
+      ? { title: t('vote.youVoted', { choice: myVote === 'approve' ? t('vote.approve') : t('vote.reject') }), detail: t('vote.waitingFor', { names: waitingFor.join(', ') }) }
+      : { title: t('vote.yourVote'), detail: rejectsLeft <= 1 ? t('vote.lastChance') : t('vote.yourVoteDetail', { leader: leader?.name || '' }), active: true }
+
+  const footer = isResultPhase && (
+    isHost ? (
+      <>
+        <button className="btn-primary w-full py-3.5 text-base" disabled={advancing} onClick={continueNext}>
+          {advancing ? t('common.advancing') : t('common.continue')}
+        </button>
+        {advanceError && <ActionHint tone="error">{advanceError}</ActionHint>}
+      </>
+    ) : <ActionHint>{t('common.waitHostContinue')}</ActionHint>
+  )
+
   return (
-    <Shell title={t('vote.title')}>
-      <div className="text-center mb-4">
-        <div className="text-xs text-inkMuted tracking-[0.3em]">{t('vote.team')}</div>
-        <div className="flex flex-wrap justify-center gap-2 mt-2">
+    <Shell title={t('vote.title')} footer={footer}>
+      <QuestTracker room={room} />
+
+      <section className="mt-4 text-center">
+        <h2 className="text-[13px] text-inkMuted">{t('vote.teamBy', { leader: leader?.name || '' })}</h2>
+        <div className="mt-2 flex flex-wrap justify-center gap-2">
           {team.map(uid => (
-            <span key={uid} className="chip border-goldBright text-goldBright">{room.players[uid]?.name}</span>
+            <span key={uid} className={`rounded-full border px-3 py-1 text-[15px] ${uid === me?.uid ? 'border-goldBright bg-goldBright/15 text-goldBright' : 'border-gold/50 text-ink'}`}>
+              {room.players[uid]?.name}{uid === me?.uid ? ` ${t('lobby.you')}` : ''}
+            </span>
           ))}
         </div>
-      </div>
-      <Flourish />
+      </section>
 
-      <div className="flex-1 flex flex-col items-center justify-center gap-6">
-        {!isResultPhase && !myVote ? (
-          <div className="grid grid-cols-2 gap-4 w-full max-w-sm">
-            <VoteCard
-              image="/nominate_success.png"
-              label={t('vote.approve')}
-              hint={t('vote.approveHint')}
-              accentClass="border-goodGreen/70"
-              onClick={() => vote('approve')}
-            />
-            <VoteCard
-              image="/nominate_fail.png"
-              label={t('vote.reject')}
-              hint={t('vote.rejectHint')}
-              accentClass="border-evilRed/70"
-              onClick={() => vote('reject')}
-            />
+      <div className="mt-4"><TurnBanner {...banner} /></div>
+
+      <div className="flex flex-1 flex-col items-center gap-6 pt-5">
+        {!isResultPhase && !myVote && (
+          <div className="grid w-full max-w-sm grid-cols-2 gap-4">
+            <VoteCard image="/nominate_success.png" label={t('vote.approve')} hint={t('vote.approveHint')}
+              accentClass="border-goodGreen/70" disabled={!!sending} onClick={() => vote('approve')} />
+            <VoteCard image="/nominate_fail.png" label={t('vote.reject')} hint={t('vote.rejectHint')}
+              accentClass="border-evilRed/70" disabled={!!sending} onClick={() => vote('reject')} />
+          </div>
+        )}
+        {sending && <ActionHint>{t('vote.sending')}</ActionHint>}
+        {!!voteError && <ActionHint tone="error">{voteError}</ActionHint>}
+
+        {isResultPhase ? (
+          <div className="w-full max-w-md space-y-5">
+            <ResultCardSpread image="/nominate_success.png" label={t('vote.approveCards')} count={approveCount} />
+            <ResultCardSpread image="/nominate_fail.png" label={t('vote.rejectCards')} count={rejectCount} />
           </div>
         ) : (
-          <>
-            <div className="text-goldBright font-display text-xl tracking-[0.3em] text-center">
-              {isResultPhase
-                ? (passed ? t('vote.passed') : t('vote.failed'))
-                : t('vote.waiting', { n: players.length - votedCount })}
-            </div>
-            {isResultPhase && (
-              <div className="w-full max-w-md space-y-5">
-                <ResultCardSpread image="/nominate_success.png" label={t('vote.approveCards')} count={approveCount} />
-                <ResultCardSpread image="/nominate_fail.png" label={t('vote.rejectCards')} count={rejectCount} />
-              </div>
-            )}
-          </>
-        )}
-
-        {!isResultPhase && (
-          <div className="w-full max-w-sm grid grid-cols-2 gap-3">
-            <div className="card-themed p-4 text-center">
-              <div className="text-xs tracking-[0.3em] text-inkMuted mb-2">{t('vote.voted')}</div>
-              <div className="font-display text-3xl text-goldBright">{votedCount}</div>
-            </div>
-            <div className="card-themed p-4 text-center">
-              <div className="text-xs tracking-[0.3em] text-inkMuted mb-2">{t('vote.pending')}</div>
-              <div className="font-display text-3xl text-goldBright">{remainingCount}</div>
-            </div>
-          </div>
+          <section className="w-full">
+            <h2 className="mb-2 text-center text-[13px] text-inkMuted">{t('vote.progress', { n: votedUids.length, total: players.length })}</h2>
+            <PlayerChips players={players} doneUids={votedUids} meUid={me?.uid} />
+          </section>
         )}
       </div>
-
-      <div className="text-center text-[11px] text-inkMuted tracking-widest mt-4">
-        {t('common.rejectStreak', { n: room.game.rejectedCount || 0 })}
-      </div>
-      {!!voteError && <div className="text-center text-sm text-evilRed mt-3">{voteError}</div>}
-      {isResultPhase && (
-        <>
-          {isHost ? (
-            <button className="btn-primary w-full mt-4" disabled={advancing} onClick={continueNext}>
-              {advancing ? t('common.advancing') : t('common.continue')}
-            </button>
-          ) : (
-            <div className="text-center text-[11px] text-inkMuted tracking-widest mt-4">{t('common.waitHostContinue')}</div>
-          )}
-          {advanceError && <div className="text-center text-sm text-evilRed mt-3">{advanceError}</div>}
-        </>
-      )}
     </Shell>
   )
 }

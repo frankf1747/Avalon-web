@@ -1,16 +1,27 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ensureAuth } from '../firebase'
 import { createRoom, joinRoom } from '../utils/roomApi'
 import { Shell, Flourish } from '../components/ui/Layout'
 import { useT } from '../i18n'
+import SelfiePicker from '../components/game/SelfiePicker'
+import { savedAvatar, rememberAvatar } from '../utils/avatar'
+
+const NAME_KEY = 'avalon.name'
+function savedName() { try { return localStorage.getItem(NAME_KEY) || '' } catch { return '' } }
+function rememberName(n) { try { localStorage.setItem(NAME_KEY, n) } catch { /* private mode */ } }
 
 export default function Home() {
   const nav = useNavigate()
   const t = useT()
-  const [mode, setMode] = useState(null) // 'create' | 'join' | 'referee'
-  const [name, setName] = useState('')
-  const [code, setCode] = useState('')
+  // An invite link (/play?code=ABC123) opens straight into Join with the code filled in.
+  const [params] = useSearchParams()
+  const invited = (params.get('code') || '').toUpperCase().slice(0, 6)
+  const [mode, setMode] = useState(invited ? 'join' : null) // 'create' | 'join' | 'referee'
+  const [name, setName] = useState(savedName)
+  const [avatar, setAvatarState] = useState(savedAvatar)
+  function setAvatar(a) { setAvatarState(a); rememberAvatar(a) }
+  const [code, setCode] = useState(invited)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
 
@@ -19,7 +30,8 @@ export default function Home() {
     setBusy(true); setErr(null)
     try {
       await ensureAuth()
-      const roomId = await createRoom(name.trim())
+      rememberName(name.trim())
+      const roomId = await createRoom(name.trim(), avatar)
       nav(`/room/${roomId}`)
     } catch (e) { setErr(t.err(e)) } finally { setBusy(false) }
   }
@@ -28,7 +40,8 @@ export default function Home() {
     setBusy(true); setErr(null)
     try {
       await ensureAuth()
-      await joinRoom(code.trim().toUpperCase(), name.trim())
+      rememberName(name.trim())
+      await joinRoom(code.trim().toUpperCase(), name.trim(), avatar)
       nav(`/room/${code.trim().toUpperCase()}`)
     } catch (e) { setErr(t.err(e)) } finally { setBusy(false) }
   }
@@ -65,6 +78,7 @@ export default function Home() {
 
         {mode === 'create' && (
           <div className="w-full flex flex-col gap-3">
+            <SelfiePicker name={name} avatar={avatar} onChange={setAvatar} />
             <input className="input-themed" placeholder={t('home.yourName')} value={name} onChange={e => setName(e.target.value)} maxLength={12} />
             <button className="btn-primary" disabled={busy || !name.trim()} onClick={handleCreate}>{t('home.createBtn')}</button>
             <button className="btn-ghost" onClick={() => setMode(null)}>{t('common.return')}</button>
@@ -73,7 +87,8 @@ export default function Home() {
 
         {mode === 'join' && (
           <div className="w-full flex flex-col gap-3">
-            <input className="input-themed" placeholder={t('home.yourName')} value={name} onChange={e => setName(e.target.value)} maxLength={12} />
+            <SelfiePicker name={name} avatar={avatar} onChange={setAvatar} />
+            <input className="input-themed" placeholder={t('home.yourName')} value={name} onChange={e => setName(e.target.value)} maxLength={12} autoFocus={!!invited && !name} />
             <input className="input-themed uppercase" placeholder={t('home.code')} value={code} onChange={e => setCode(e.target.value.toUpperCase())} maxLength={6} />
             <button className="btn-primary" disabled={busy || !name.trim() || code.length !== 6} onClick={handleJoin}>{t('home.joinBtn')}</button>
             <button className="btn-ghost" onClick={() => setMode(null)}>{t('common.return')}</button>

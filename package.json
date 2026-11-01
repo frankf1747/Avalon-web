@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:votes": "VITE_FIREBASE_API_KEY=demo-key VITE_FIREBASE_AUTH_DOMAIN=demo-avalon.firebaseapp.com VITE_FIREBASE_PROJECT_ID=demo-avalon VITE_FIREBASE_APP_ID=1:1:web:1 npx -y firebase-tools@13 emulators:exec --only firestore,auth --project demo-avalon \"npx -y vite-node@2.1.9 scripts/vote-race.test.js\""
   },
   "dependencies": {
     "firebase": "^10.14.0",
     "framer-motion": "^11.11.0",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.27.0",

@@ -1,9 +1,10 @@
 import { useMemo } from 'react'
 import { ROLES } from '../constants/roles'
 import { resetToLobby, leaveRoom, setEndRevealOpen } from '../utils/roomApi'
-import { Shell, Flourish } from '../components/ui/Layout'
+import { Shell, Flourish, ActionHint } from '../components/ui/Layout'
 import { QuestBadge } from '../components/game/QuestBadge'
 import { useT } from '../i18n'
+import Avatar from '../components/game/Avatar'
 
 export default function End({ room, me, onLeave }) {
   const t = useT()
@@ -20,7 +21,9 @@ export default function End({ room, me, onLeave }) {
   async function handleLeave() { await leaveRoom(room.id); onLeave() }
 
   return (
-    <Shell title={t('end.title')} back={handleLeave}>
+    <Shell title={t('end.title')} back={handleLeave} footer={isHost
+      ? <button className="btn-primary w-full py-3.5 text-base" onClick={() => resetToLobby(room.id)}>{t('end.again')}</button>
+      : <ActionHint>{t('end.waitAgain')}</ActionHint>}>
       <div className="text-center my-6">
         <div className={`font-display text-4xl tracking-[0.4em] ${color}`}>{title}</div>
       </div>
@@ -41,7 +44,7 @@ export default function End({ room, me, onLeave }) {
             const role = rid ? ROLES[rid] : null
             return (
               <div key={p.uid} className="card-themed flex items-center gap-2 !p-2.5">
-                <div className="w-8 h-8 rounded-full bg-gold/40 text-night flex items-center justify-center font-display text-sm">{p.name.slice(0, 1)}</div>
+                <Avatar player={p} className="h-9 w-9 text-sm" />
                 <div className="flex-1 min-w-0">
                   <div className="text-sm truncate">{p.name}</div>
                   {role && (
@@ -69,9 +72,6 @@ export default function End({ room, me, onLeave }) {
         ))}
       </div>
 
-      {isHost && (
-        <button className="btn-primary w-full mt-8" onClick={() => resetToLobby(room.id)}>{t('end.again')}</button>
-      )}
     </Shell>
   )
 }

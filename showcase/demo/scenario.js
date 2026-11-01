@@ -1,3 +1,5 @@
+import { AVATARS } from './avatars'
+
 // A 7-player game, mid-way through quest 3, from Frank's (Merlin's) seat.
 const NAMES = ['Frank', 'Mia', 'Leo', 'Ava', 'Sam', 'Zoe', 'Kai']
 const ROLES = ['merlin', 'percival', 'loyal', 'morgana', 'assassin', 'loyal', 'mordred']
@@ -8,7 +10,7 @@ const ev = (id, min, i18n, data = {}) => ({ id: `e${id}`, type: 'demo', message:
 
 export function buildScenario(screen) {
   const players = Object.fromEntries(uids.map((uid, i) => [uid, {
-    name: NAMES[i], isHost: i === 0, isReady: screen === 'lobby' ? false : i !== 3, order: i, joinedAt: i,
+    name: NAMES[i], avatar: [0, 1, 3, 5].includes(i) ? AVATARS[[0, 1, 3, 5].indexOf(i)] : null, isHost: i === 0, isReady: screen === 'lobby' ? false : i !== 3, order: i, joinedAt: i,
   }]))
   const assignment = Object.fromEntries(uids.map((uid, i) => [uid, ROLES[i]]))
 
@@ -39,6 +41,11 @@ export function buildScenario(screen) {
     ],
   }
 
+  // ?self=1: Frank is the leader, speaking first, and has drafted himself onto the team.
+  if (new URLSearchParams(location.search).get('self')) {
+    Object.assign(room.game, { currentLeaderIndex: 0, currentSpeakerIndex: 0, discussionCount: 0, nominatedTeam: ['p1', 'p3'] })
+  }
+
   if (screen === 'mission') {
     // Quest 4 with 7 players needs two fail cards: one saboteur isn't enough.
     room.game.currentQuest = 3
@@ -64,9 +71,20 @@ export function buildScenario(screen) {
   ]
   if (screen === 'discuss') events.splice(0, 1)
 
+  const q = new URLSearchParams(location.search)
+  const meUid = q.get('me') || 'p1'
+  // ?voted=1: I have already voted, so the screen shows who we're waiting for.
+  // ?phase=lobby etc.: override the room phase (for the narrator view).
+  if (q.get('phase')) room.phase = q.get('phase')
+  if (q.get('phase') === 'discuss') room.game.nominatedTeam = ['p1', 'p3']
+  if (q.get('voted')) room.quests[2].approveVotes[meUid] = 'approve'
+  if (screen === 'mission' && q.get('playing')) {
+    room.phase = 'mission'
+    room.quests[3].missionVotes = { p2: 'success' }
+  }
   return {
     room,
-    me: { uid: 'p1', ...players.p1 },
+    me: { uid: meUid, ...players[meUid] },
     secret: { role: 'merlin', visibleUids: ['p4', 'p5'], youCanSee: 'x' },
     events: screen === 'discuss' ? events.slice(0, 4) : events,
   }

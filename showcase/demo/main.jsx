@@ -9,6 +9,8 @@ import RoleReveal from '../../src/pages/RoleReveal'
 import Night from '../../src/pages/Night'
 import Discuss from '../../src/pages/Discuss'
 import Vote from '../../src/pages/Vote'
+import Nominate from '../../src/pages/Nominate'
+import RolePeek from '../../src/components/game/RolePeek'
 import Mission from '../../src/pages/Mission'
 import End from '../../src/pages/End'
 import Referee from '../../src/pages/Referee'
@@ -31,6 +33,7 @@ const pages = {
   night: <Night room={room} me={me} secret={secret} />,
   discuss: <Discuss room={room} me={me} />,
   vote: <Vote room={room} me={me} />,
+  nominate: <Nominate room={room} me={me} />,
   mission: <Mission room={room} me={me} secret={secret} />,
   end: <End room={room} me={me} onLeave={noop} />,
   referee: (
@@ -39,7 +42,7 @@ const pages = {
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(
-  <MemoryRouter initialEntries={[`/room/${room.id}/referee`]}><LangToggle />{pages[screen]}</MemoryRouter>
+  <MemoryRouter initialEntries={[`/room/${room.id}/referee`]}><LangToggle />{pages[screen]}{['discuss', 'vote', 'mission', 'nominate'].includes(screen) && <RolePeek room={room} secret={secret} />}</MemoryRouter>
 )
 
 // Role card starts face down; flip it like a player would.

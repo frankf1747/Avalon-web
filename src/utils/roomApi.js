@@ -1,5 +1,5 @@
 import {
-  doc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp, collection, addDoc, writeBatch, getDocs,
+  doc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp, collection, addDoc, writeBatch, getDocs, runTransaction,
 } from 'firebase/firestore'
 import { db, auth } from '../firebase'
 import { STANDARD_SETUPS } from '../constants/roles'
@@ -63,7 +63,7 @@ function shuffle(arr) {
   return next
 }
 
-export async function createRoom(hostName) {
+export async function createRoom(hostName, avatar = null) {
   const uid = auth.currentUser.uid
   let roomId = code6()
   // Cheap collision check (one attempt is fine for a hobby app)
@@ -71,7 +71,7 @@ export async function createRoom(hostName) {
   if (snap.exists()) roomId = code6()
 
   const suggested = STANDARD_SETUPS[5].suggested.slice()
-  const player = { name: hostName, isHost: true, isReady: false, order: 0, joinedAt: Date.now() }
+  const player = { name: hostName, avatar, isHost: true, isReady: false, order: 0, joinedAt: Date.now() }
   await setDoc(doc(db, ROOMS, roomId), {
     hostUid: uid,
     phase: 'lobby',
@@ -91,7 +91,7 @@ export async function createRoom(hostName) {
   return roomId
 }
 
-export async function joinRoom(roomId, name) {
+export async function joinRoom(roomId, name, avatar = null) {
   const uid = auth.currentUser.uid
   const ref = doc(db, ROOMS, roomId)
   const snap = await getDoc(ref)
@@ -101,7 +101,7 @@ export async function joinRoom(roomId, name) {
   if (room.players[uid]) return
   const count = Object.keys(room.players).length
   if (count >= 10) throw appError('err.roomFull')
-  const newPlayer = { name, isHost: false, isReady: false, order: count, joinedAt: Date.now() }
+  const newPlayer = { name, avatar, isHost: false, isReady: false, order: count, joinedAt: Date.now() }
   const suggested = STANDARD_SETUPS[count + 1]?.suggested?.slice() || room.config.roles
   await updateDoc(ref, {
     [`players.${uid}`]: newPlayer,
@@ -252,6 +252,12 @@ export async function startGame(roomId) {
   safeLogEvent(roomId, 'gameStart', '游戏开始', { i18n: 'ev.gameStart' })
 }
 
+// A selfie (small JPEG data URL from utils/avatar) or null to go back to the initial.
+export async function setAvatar(roomId, avatar) {
+  const uid = auth.currentUser.uid
+  await updateDoc(doc(db, ROOMS, roomId), { [`players.${uid}.avatar`]: avatar || null })
+}
+
 export async function setPlayerReady(roomId, ready = true) {
   const uid = auth.currentUser.uid
   await updateDoc(doc(db, ROOMS, roomId), { [`players.${uid}.isReady`]: ready })
@@ -332,52 +338,74 @@ export async function submitNomination(roomId, teamUids) {
   safeLogEvent(roomId, 'nomination', `队长提名了 ${teamUids.length} 位出征`, { i18n: 'ev.nomination', n: teamUids.length })
 }
 
+// Votes are read-modify-write on the whole `quests` array, so they run in a
+// transaction: a vote that lands between our read and write makes Firestore
+// retry on fresh data instead of overwriting it. Up to 10 players can vote at
+// once, so allow more retries than the default 5.
+const VOTE_TX = { maxAttempts: 25 }
+
 export async function castApprovalVote(roomId, vote /* 'approve' | 'reject' */, asUid) {
   const uid = asUid || auth.currentUser.uid
-  const snap = await getDoc(doc(db, ROOMS, roomId))
-  const room = snap.data()
-  const qi = room.game.currentQuest
-  const quests = normalizeQuests(room.quests)
-  const votes = { ...(quests[qi]?.approveVotes || {}), [uid]: vote }
-  const playerCount = Object.keys(room.players).length
+  const ref = doc(db, ROOMS, roomId)
+  const tally = await runTransaction(db, async (tx) => {
+    const room = (await tx.get(ref)).data()
+    if (!room) throw appError('err.roomNotFound')
+    if (room.phase !== 'vote') return null // voting already closed
+    const qi = room.game.currentQuest
+    const quests = normalizeQuests(room.quests)
+    const votes = { ...(quests[qi]?.approveVotes || {}), [uid]: vote }
+    const playerCount = Object.keys(room.players).length
 
-  const nextQuests = withQuestUpdate({ ...room, quests }, qi, (quest) => ({ ...quest, approveVotes: votes }))
-  const update = { quests: nextQuests }
-  if (Object.keys(votes).length >= playerCount) {
-    const { approve, reject, passed } = tallyApproval(votes)
+    const update = { quests: withQuestUpdate({ ...room, quests }, qi, (quest) => ({ ...quest, approveVotes: votes })) }
+    const allIn = Object.keys(votes).length >= playerCount
+    if (allIn) update.phase = 'voteResult'
+    tx.update(ref, update)
+    return allIn ? tallyApproval(votes) : null
+  }, VOTE_TX)
+
+  // Logged after commit, so a retried transaction can't log twice.
+  if (tally) {
+    const { approve, reject, passed } = tally
     safeLogEvent(roomId, 'voteResult', `投票：${approve} 赞成 / ${reject} 反对 → ${passed ? '通过' : '拒绝'}`,
       { i18n: passed ? 'ev.voteResult.pass' : 'ev.voteResult.reject', approve, reject })
-    update.phase = 'voteResult'
   }
-  await updateDoc(doc(db, ROOMS, roomId), update)
 }
 
 export async function castMissionVote(roomId, vote /* 'success' | 'fail' */, asUid) {
   const uid = asUid || auth.currentUser.uid
-  const snap = await getDoc(doc(db, ROOMS, roomId))
-  const room = snap.data()
-  const qi = room.game.currentQuest
-  const quests = normalizeQuests(room.quests)
-  if (!quests[qi]?.team?.includes(uid)) throw appError('err.notOnTeam')
-  const votes = { ...(quests[qi]?.missionVotes || {}), [uid]: vote }
-  const update = {
-    quests: withQuestUpdate({ ...room, quests }, qi, (quest) => ({ ...quest, missionVotes: votes })),
-  }
+  const ref = doc(db, ROOMS, roomId)
+  const outcome = await runTransaction(db, async (tx) => {
+    const room = (await tx.get(ref)).data()
+    if (!room) throw appError('err.roomNotFound')
+    if (room.phase !== 'mission') return null // quest already resolved
+    const qi = room.game.currentQuest
+    const quests = normalizeQuests(room.quests)
+    if (!quests[qi]?.team?.includes(uid)) throw appError('err.notOnTeam')
+    const votes = { ...(quests[qi]?.missionVotes || {}), [uid]: vote }
 
-  if (Object.keys(votes).length >= quests[qi].team.length) {
+    if (Object.keys(votes).length < quests[qi].team.length) {
+      tx.update(ref, { quests: withQuestUpdate({ ...room, quests }, qi, (quest) => ({ ...quest, missionVotes: votes })) })
+      return null
+    }
     const playerCount = Object.keys(room.players).length
     const { fails, success } = resolveMission(votes, playerCount, qi)
-    update.quests = withQuestUpdate({ ...room, quests }, qi, (quest) => ({
-      ...quest,
-      missionVotes: votes,
-      result: success ? 'success' : 'fail',
-      fails,
-    }))
+    tx.update(ref, {
+      quests: withQuestUpdate({ ...room, quests }, qi, (quest) => ({
+        ...quest,
+        missionVotes: votes,
+        result: success ? 'success' : 'fail',
+        fails,
+      })),
+      phase: 'missionResult',
+    })
+    return { qi, fails, success }
+  }, VOTE_TX)
+
+  if (outcome) {
+    const { qi, fails, success } = outcome
     safeLogEvent(roomId, 'missionResult', `第${qi + 1}局任务：${success ? '成功' : '失败'}（${fails} 票失败）`,
       { i18n: success ? 'ev.missionResult.success' : 'ev.missionResult.fail', q: qi + 1, fails })
-    update.phase = 'missionResult'
   }
-  await updateDoc(doc(db, ROOMS, roomId), update)
 }
 
 export async function finalizeApprovalResult(roomId) {

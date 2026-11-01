@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { ROLES } from '../constants/roles'
 import { setPlayerReady, advanceToNight } from '../utils/roomApi'
-import { Shell, Flourish } from '../components/ui/Layout'
+import { Shell, Flourish, ActionHint } from '../components/ui/Layout'
 import AlphaFitImage from '../components/game/AlphaFitImage'
 import { useT } from '../i18n'
 
@@ -26,7 +26,18 @@ export default function RoleReveal({ room, me, secret }) {
   }
 
   return (
-    <Shell title={t('reveal.title')}>
+    <Shell title={t('reveal.title')} footer={
+      !confirmed ? (
+        !flipped
+          ? <><button className="btn-primary w-full py-3.5 text-base" onClick={() => setFlipped(true)}>{t('reveal.view')}</button>
+              <ActionHint>{t('reveal.privacy')}</ActionHint></>
+          : <button className="btn-primary w-full py-3.5 text-base" onClick={handleConfirm}>{t('reveal.confirm')}</button>
+      ) : isHost && allReady ? (
+        <button className="btn-primary w-full py-3.5 text-base" onClick={() => advanceToNight(room.id)}>{t('reveal.toNight')}</button>
+      ) : (
+        <ActionHint>{t('reveal.waiting', { r: Object.values(room.players).filter(p => p.isReady).length, n: Object.keys(room.players).length })}</ActionHint>
+      )
+    }>
       <div className="flex-1 flex flex-col items-center justify-center gap-5">
         <div className="[perspective:1200px]">
           <motion.div
@@ -85,26 +96,7 @@ export default function RoleReveal({ room, me, secret }) {
           </motion.div>
         </div>
 
-        {!confirmed ? (
-          <div className="flex gap-3">
-            {!flipped ? (
-              <button className="btn-primary" onClick={() => setFlipped(true)}>{t('reveal.view')}</button>
-            ) : (
-              <button className="btn-primary" onClick={handleConfirm}>{t('reveal.confirm')}</button>
-            )}
-          </div>
-        ) : (
-          <div className="text-inkMuted text-xs tracking-[0.3em]">
-            {t('reveal.waiting', { r: Object.values(room.players).filter(p => p.isReady).length, n: Object.keys(room.players).length })}
-          </div>
-        )}
       </div>
-
-      {isHost && allReady && (
-        <button className="btn-primary w-full mt-4" onClick={() => advanceToNight(room.id)}>
-          {t('reveal.toNight')}
-        </button>
-      )}
     </Shell>
   )
 }

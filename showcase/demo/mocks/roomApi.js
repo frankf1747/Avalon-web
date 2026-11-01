@@ -28,3 +28,4 @@ export const submitAssassin = noop
 export const triggerAssassination = noop
 export const resetToLobby = noop
 export const logEvent = noop
+export const setAvatar = noop
