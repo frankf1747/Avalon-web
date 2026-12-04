@@ -9,12 +9,17 @@ function shuffle(arr) {
   return a
 }
 
-// Returns: { [uid]: { role, visibleUids, description, youCanSee } }
+// Returns: { assignment: { [uid]: roleId }, secrets: { [uid]: { role, visibleUids, description, youCanSee } } }
 export function buildSecrets(playersArray, roleList) {
   const shuffled = shuffle(roleList)
   const assignment = {} // uid -> roleId
   playersArray.forEach((p, i) => { assignment[p.uid] = shuffled[i] })
+  return { assignment, secrets: secretsFromAssignment(playersArray, assignment) }
+}
 
+// What each player knows, given who holds which role. Deterministic, so a seat
+// that changes uid mid-game can have its secrets rebuilt from room.assignment.
+export function secretsFromAssignment(playersArray, assignment) {
   const secrets = {}
   for (const p of playersArray) {
     const role = assignment[p.uid]
@@ -38,5 +43,5 @@ export function buildSecrets(playersArray, roleList) {
       youCanSee,
     }
   }
-  return { assignment, secrets }
+  return secrets
 }

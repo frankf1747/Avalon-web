@@ -4,7 +4,7 @@ import {
 import { db, auth } from '../firebase'
 import { STANDARD_SETUPS } from '../constants/roles'
 import { initQuests, nextLeaderIndex, tallyApproval, resolveMission, checkWinner } from './gameLogic'
-import { buildSecrets } from './assignRoles'
+import { buildSecrets, secretsFromAssignment } from './assignRoles'
 import { getLang } from '../i18n'
 import { BOT_NAMES } from '../i18n/strings'
 
@@ -109,6 +109,66 @@ export async function joinRoom(roomId, name, avatar = null) {
     quests: initQuests(count + 1),
   })
   safeLogEvent(roomId, 'playerJoined', `${name} 加入了房间`, { i18n: 'ev.playerJoined', name })
+}
+
+// Seats a dropped-out player could take back: every human seat in a game that
+// has started. Bots are driven by the host and never need reclaiming.
+export async function listClaimableSeats(roomId) {
+  const snap = await getDoc(doc(db, ROOMS, roomId))
+  if (!snap.exists()) throw appError('err.roomNotFound')
+  const room = snap.data()
+  if (room.phase === 'lobby') return []
+  return Object.entries(room.players || {})
+    .filter(([, p]) => !p.isBot)
+    .map(([uid, p]) => ({ uid, name: p.name, avatar: p.avatar || null, order: p.order }))
+    .sort((a, b) => a.order - b.order)
+}
+
+// Every uid in the room doc (player keys, host, assignment, teams, votes, Lady)
+// is the same opaque string, so moving a seat is a deep rename of that string.
+function renameUid(value, from, to) {
+  if (value === from) return to
+  if (Array.isArray(value)) return value.map(v => renameUid(v, from, to))
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) out[k === from ? to : k] = renameUid(v, from, to)
+    return out
+  }
+  return value // Timestamps and other Firestore types pass through untouched
+}
+
+// A player who dropped out mid-game (new browser = new anonymous uid) takes
+// their seat back: the seat, its role and its votes move to the caller's uid.
+export async function reclaimSeat(roomId, seatUid) {
+  const uid = auth.currentUser.uid
+  const ref = doc(db, ROOMS, roomId)
+  const name = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists()) throw appError('err.roomNotFound')
+    const room = snap.data()
+    if (room.phase === 'lobby') throw appError('err.notStarted')
+    if (room.players[uid]) throw appError('err.alreadySeated')
+    const seat = room.players[seatUid]
+    if (!seat || seat.isBot) throw appError('err.seatNotFound')
+
+    const next = renameUid(room, seatUid, uid)
+    tx.set(ref, next)
+
+    // Secrets: the claimer gets the seat's, and anyone who could see the old
+    // uid (Merlin, Percival, fellow evil) is rewritten to see the new one.
+    if (next.assignment?.[uid]) {
+      const seats = (players) => Object.keys(players).map(u => ({ uid: u }))
+      const before = secretsFromAssignment(seats(room.players), room.assignment)
+      const after = secretsFromAssignment(seats(next.players), next.assignment)
+      for (const [u, s] of Object.entries(after)) {
+        if (u === uid || before[u]?.visibleUids.includes(seatUid)) {
+          tx.set(doc(db, SECRETS, `${roomId}_${u}`), s)
+        }
+      }
+    }
+    return seat.name
+  })
+  safeLogEvent(roomId, 'playerRejoined', `${name} 重新回到了圆桌`, { i18n: 'ev.playerRejoined', name })
 }
 
 export async function leaveRoom(roomId) {

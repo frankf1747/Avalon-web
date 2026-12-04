@@ -16,6 +16,7 @@ import Lady from './Lady'
 import Assassin from './Assassin'
 import End from './End'
 import RolePeek from '../components/game/RolePeek'
+import ReclaimSeat from '../components/game/ReclaimSeat'
 import { useT } from '../i18n'
 
 export default function Room() {
@@ -46,6 +47,8 @@ export default function Room() {
 
   const me = { uid: user.uid, ...(room.players[user.uid] || {}) }
   const inRoom = !!room.players[user.uid]
+  // A game in progress: someone who dropped out (new browser, new uid) picks their seat back.
+  if (!inRoom && room.phase !== 'lobby') return <ReclaimSeat room={room} />
   if (!inRoom) {
     return <div className="min-h-screen flex flex-col items-center justify-center gap-4 text-center p-6">
       <div className="text-gold tracking-widest">{t('room.notIn')}</div>

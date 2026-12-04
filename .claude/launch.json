@@ -14,6 +14,15 @@
       "port": 5173
     },
     {
+      "name": "avalon-emulated",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "VITE_USE_EMULATOR=1 VITE_FIREBASE_API_KEY=demo-key VITE_FIREBASE_AUTH_DOMAIN=demo-avalon.firebaseapp.com VITE_FIREBASE_PROJECT_ID=demo-avalon VITE_FIREBASE_APP_ID=1:1:web:1 npx -y firebase-tools@13 emulators:exec --only firestore,auth --project demo-avalon 'npx vite --port 5174 --strictPort'"
+      ],
+      "port": 5174
+    },
+    {
       "name": "avalon-demo",
       "runtimeExecutable": "npx",
       "runtimeArgs": [

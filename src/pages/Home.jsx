@@ -43,7 +43,11 @@ export default function Home() {
       rememberName(name.trim())
       await joinRoom(code.trim().toUpperCase(), name.trim(), avatar)
       nav(`/room/${code.trim().toUpperCase()}`)
-    } catch (e) { setErr(t.err(e)) } finally { setBusy(false) }
+    } catch (e) {
+      // Game already running: the room page lets a dropped-out player pick their seat back.
+      if (e?.message === 'err.gameStarted') return nav(`/room/${code.trim().toUpperCase()}`)
+      setErr(t.err(e))
+    } finally { setBusy(false) }
   }
   async function handleReferee() {
     if (code.trim().length !== 6) return

@@ -59,6 +59,11 @@ export const STRINGS = {
   'room.entering': ['进入圆桌…', 'Approaching the table…'],
   'room.notIn': ['你不在此房间中', 'You are not in this room'],
   'room.home': ['返回首页', 'Back to Home'],
+  'reclaim.title': ['重回圆桌', 'Back to the Table'],
+  'reclaim.body': ['这局游戏已经开始。如果你中途掉线，选出你原来的座位，就能带着原来的身份继续游戏。', 'This game has already started. If you dropped out, pick your seat to carry on with the same role.'],
+  'reclaim.pickFirst': ['· 选择你的座位 ·', '· Pick your seat ·'],
+  'reclaim.btn': ['· 我是 {name}，回到座位 ·', '· I am {name}, take my seat ·'],
+  'reclaim.hint': ['只选你自己的座位：原来的设备会被移出游戏。', 'Only pick your own seat: the old device will be taken out of the game.'],
   'room.unknownPhase': ['未知阶段：{phase}', 'Unknown phase: {phase}'],
   'room.assassinate': ['· 发动刺杀 ·', '· Strike Now ·'],
 
@@ -295,6 +300,7 @@ export const STRINGS = {
   // Event log
   'ev.roomCreated': ['{name} 创建了房间 {roomId}', '{name} created room {roomId}'],
   'ev.playerJoined': ['{name} 加入了房间', '{name} joined the room'],
+  'ev.playerRejoined': ['{name} 重新回到了圆桌', '{name} rejoined the table'],
   'ev.gameStart': ['游戏开始', 'The game begins'],
   'ev.nomination': ['队长提名了 {n} 位出征', 'The leader nominated a team of {n}'],
   'ev.voteResult.pass': ['投票：{approve} 赞成 / {reject} 反对 → 通过', 'Vote: {approve} approve / {reject} reject → approved'],
@@ -408,6 +414,9 @@ export const STRINGS = {
   // Errors thrown by roomApi
   'err.roomNotFound': ['房间不存在', 'Room not found'],
   'err.gameStarted': ['游戏已开始', 'The game has already started'],
+  'err.notStarted': ['游戏还没开始，请直接加入', "The game hasn't started yet. Join it instead"],
+  'err.alreadySeated': ['你已经在这局游戏中', "You're already in this game"],
+  'err.seatNotFound': ['这个座位已不存在', 'That seat is no longer there'],
   'err.roomFull': ['房间已满', 'The room is full'],
   'err.min5': ['至少需要 5 人', 'At least 5 players are needed'],
   'err.roleMismatch': ['角色数与玩家数不符', "The role count doesn't match the player count"],
