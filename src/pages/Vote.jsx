@@ -1,16 +1,15 @@
 import { useMemo, useState } from 'react'
-import { castApprovalVote, advanceResultPhaseFromRoom } from '../utils/roomApi'
+import { castApprovalVote } from '../utils/roomApi'
 import { Shell, TurnBanner, ActionHint } from '../components/ui/Layout'
 import VoteCard from '../components/game/VoteCard'
 import ResultCardSpread from '../components/game/ResultCardSpread'
 import PlayerChips from '../components/game/PlayerChips'
 import { QuestTracker } from '../components/game/QuestTracker'
+import ContinueResult from '../components/game/ContinueResult'
 import { useT } from '../i18n'
 
 export default function Vote({ room, me }) {
   const t = useT()
-  const [advancing, setAdvancing] = useState(false)
-  const [advanceError, setAdvanceError] = useState('')
   const [voteError, setVoteError] = useState('')
   const [sending, setSending] = useState(null)
   const players = useMemo(
@@ -26,7 +25,6 @@ export default function Vote({ room, me }) {
   const approveCount = Object.values(votes).filter(v => v === 'approve').length
   const rejectCount = Object.values(votes).filter(v => v === 'reject').length
   const passed = approveCount > rejectCount
-  const isHost = me?.uid === room.hostUid
   const leader = players[room.game.currentLeaderIndex]
   const waitingFor = players.filter(p => !votes[p.uid]).map(p => p.name)
   const rejectsLeft = 5 - (room.game.rejectedCount || 0)
@@ -43,35 +41,13 @@ export default function Vote({ room, me }) {
       setSending(null)
     }
   }
-  async function continueNext() {
-    if (!isHost || !isResultPhase || advancing) return
-    setAdvancing(true)
-    setAdvanceError('')
-    try {
-      await advanceResultPhaseFromRoom(room)
-    } catch (e) {
-      setAdvanceError(t.err(e, 'common.continueFailed'))
-    } finally {
-      setAdvancing(false)
-    }
-  }
-
   const banner = isResultPhase
     ? { title: passed ? t('vote.passed') : t('vote.failed'), detail: t('vote.tally', { a: approveCount, r: rejectCount }), active: true, tone: passed ? 'good' : 'evil' }
     : myVote
       ? { title: t('vote.youVoted', { choice: myVote === 'approve' ? t('vote.approve') : t('vote.reject') }), detail: t('vote.waitingFor', { names: waitingFor.join(', ') }) }
       : { title: t('vote.yourVote'), detail: rejectsLeft <= 1 ? t('vote.lastChance') : t('vote.yourVoteDetail', { leader: leader?.name || '' }), active: true }
 
-  const footer = isResultPhase && (
-    isHost ? (
-      <>
-        <button className="btn-primary w-full py-3.5 text-base" disabled={advancing} onClick={continueNext}>
-          {advancing ? t('common.advancing') : t('common.continue')}
-        </button>
-        {advanceError && <ActionHint tone="error">{advanceError}</ActionHint>}
-      </>
-    ) : <ActionHint>{t('common.waitHostContinue')}</ActionHint>
-  )
+  const footer = isResultPhase && <ContinueResult room={room} me={me} />
 
   return (
     <Shell title={t('vote.title')} footer={footer}>

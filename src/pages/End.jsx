@@ -3,12 +3,15 @@ import { ROLES } from '../constants/roles'
 import { resetToLobby, leaveRoom, setEndRevealOpen } from '../utils/roomApi'
 import { Shell, Flourish, ActionHint } from '../components/ui/Layout'
 import { QuestBadge } from '../components/game/QuestBadge'
+import { TakeOverIfPerson } from '../components/game/ContinueResult'
+import { controllerLabel, controllerUid } from '../utils/narrator'
 import { useT } from '../i18n'
 import Avatar from '../components/game/Avatar'
 
 export default function End({ room, me, onLeave }) {
   const t = useT()
-  const isHost = me?.uid === room.hostUid
+  const canControl = me?.uid === controllerUid(room)
+  const who = controllerLabel(room, t)
   const winner = room.game.winner
   const players = useMemo(
     () => Object.entries(room.players).map(([uid, p]) => ({ uid, ...p })).sort((a, b) => a.order - b.order),
@@ -21,9 +24,9 @@ export default function End({ room, me, onLeave }) {
   async function handleLeave() { await leaveRoom(room.id); onLeave() }
 
   return (
-    <Shell title={t('end.title')} back={handleLeave} footer={isHost
+    <Shell title={t('end.title')} back={handleLeave} footer={canControl
       ? <button className="btn-primary w-full py-3.5 text-base" onClick={() => resetToLobby(room.id)}>{t('end.again')}</button>
-      : <ActionHint>{t('end.waitAgain')}</ActionHint>}>
+      : <><ActionHint>{t('end.waitAgain', { who })}</ActionHint><TakeOverIfPerson room={room} me={me} /></>}>
       <div className="text-center my-6">
         <div className={`font-display text-4xl tracking-[0.4em] ${color}`}>{title}</div>
       </div>
@@ -31,7 +34,7 @@ export default function End({ room, me, onLeave }) {
 
       <div className="mt-5 mb-2 flex items-center justify-between gap-3">
         <div className="text-xs tracking-[0.3em] text-gold/80">{t('end.reveal')}</div>
-        {isHost && !revealOpen && (
+        {canControl && !revealOpen && (
           <button className="btn-ghost !px-4 !py-2" onClick={() => setEndRevealOpen(room.id, true)}>
             {t('end.revealBtn')}
           </button>
@@ -59,7 +62,7 @@ export default function End({ room, me, onLeave }) {
         </div>
       ) : (
         <div className="card-themed !p-4 text-center text-sm text-inkMuted">
-          {isHost ? t('end.hostHint') : t('end.waitReveal')}
+          {canControl ? t('end.hostHint') : t('end.waitReveal', { who })}
         </div>
       )}
 

@@ -1,16 +1,19 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { ROLES } from '../constants/roles'
-import { setPlayerReady, advanceToNight } from '../utils/roomApi'
+import { setPlayerReady, startNight } from '../utils/roomApi'
 import { Shell, Flourish, ActionHint } from '../components/ui/Layout'
 import AlphaFitImage from '../components/game/AlphaFitImage'
+import TakeOver from '../components/game/TakeOver'
+import { controllerLabel, controllerUid, readerUid } from '../utils/narrator'
+import { primeSound } from '../utils/audio'
 import { useT } from '../i18n'
 
 export default function RoleReveal({ room, me, secret }) {
   const t = useT()
   const [flipped, setFlipped] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
-  const isHost = me?.uid === room.hostUid
+  const canControl = me?.uid === controllerUid(room)
   const allReady = Object.values(room.players).every(p => p.isReady)
 
   if (!secret) return <Shell><div className="flex-1 flex items-center justify-center text-inkMuted tracking-widest">{t('reveal.dealing')}</div></Shell>
@@ -25,6 +28,12 @@ export default function RoleReveal({ room, me, secret }) {
     await setPlayerReady(room.id, true)
   }
 
+  // The host's own phone reads unless an iPad does: this tap is what lets it make sound.
+  function handleNight() {
+    if (readerUid(room) === me.uid) primeSound()
+    startNight(room.id).catch(e => console.warn('start night failed', e))
+  }
+
   return (
     <Shell title={t('reveal.title')} footer={
       !confirmed ? (
@@ -32,10 +41,19 @@ export default function RoleReveal({ room, me, secret }) {
           ? <><button className="btn-primary w-full py-3.5 text-base" onClick={() => setFlipped(true)}>{t('reveal.view')}</button>
               <ActionHint>{t('reveal.privacy')}</ActionHint></>
           : <button className="btn-primary w-full py-3.5 text-base" onClick={handleConfirm}>{t('reveal.confirm')}</button>
-      ) : isHost && allReady ? (
-        <button className="btn-primary w-full py-3.5 text-base" onClick={() => advanceToNight(room.id)}>{t('reveal.toNight')}</button>
+      ) : canControl && allReady ? (
+        <>
+          <button className="btn-primary w-full py-3.5 text-base" onClick={handleNight}>{t('reveal.toNight')}</button>
+          <ActionHint>{t(room.narrator ? 'reveal.nightScreen' : 'reveal.nightPhone')}</ActionHint>
+          <TakeOver room={room} me={me} />
+        </>
       ) : (
-        <ActionHint>{t('reveal.waiting', { r: Object.values(room.players).filter(p => p.isReady).length, n: Object.keys(room.players).length })}</ActionHint>
+        <>
+          <ActionHint>{allReady
+            ? t('reveal.waitNight', { who: controllerLabel(room, t) })
+            : t('reveal.waiting', { r: Object.values(room.players).filter(p => p.isReady).length, n: Object.keys(room.players).length })}</ActionHint>
+          <TakeOver room={room} me={me} />
+        </>
       )
     }>
       <div className="flex-1 flex flex-col items-center justify-center gap-5">

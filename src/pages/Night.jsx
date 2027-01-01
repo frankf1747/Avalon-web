@@ -1,17 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import { buildNightSteps } from '../constants/nightScript'
+import { useMemo } from 'react'
 import { ROLES } from '../constants/roles'
-import { advanceToDiscuss, setNightStep } from '../utils/roomApi'
-import { narrate, stopNarration, chime } from '../utils/audio'
+import { readerUid } from '../utils/narrator'
+import { useNightNarration } from '../hooks/useNightNarration'
+import NightStage, { stepMeta } from '../components/game/NightStage'
+import TakeOver from '../components/game/TakeOver'
 import { Shell } from '../components/ui/Layout'
 import { useT } from '../i18n'
-
-const STEP_KEYS = ['evil_open', 'evil_close', 'merlin_open', 'merlin_close', 'percival_open', 'percival_close', 'all_open']
-
-function getStepMeta(stepKey, t) {
-  const k = STEP_KEYS.includes(stepKey) ? stepKey : 'default'
-  return { phase: t(`nightMeta.${k}.phase`), hint: t(`nightMeta.${k}.hint`) }
-}
 
 function PlayerBadge({ name, tone = 'gold' }) {
   const t = useT()
@@ -78,7 +72,7 @@ function getNightPrompt(stepKey, secret, visiblePlayers, t) {
   return null
 }
 
-function NightInfoCard({ role, roleId, prompt, step, visiblePlayers, remaining }) {
+function NightInfoCard({ role, roleId, prompt, step, visiblePlayers }) {
   const t = useT()
   const roleName = roleId ? t(`role.${roleId}`) : t('night.unknown')
   return (
@@ -103,11 +97,6 @@ function NightInfoCard({ role, roleId, prompt, step, visiblePlayers, remaining }
               </div>
             </div>
           </div>
-          {step.countdown > 0 && (
-            <div className="rounded-full border border-gold/25 px-3 py-1 font-mono text-xl text-goldBright">
-              {remaining}
-            </div>
-          )}
         </div>
       </div>
 
@@ -139,114 +128,44 @@ function NightInfoCard({ role, roleId, prompt, step, visiblePlayers, remaining }
 
 export default function Night({ room, me, secret }) {
   const t = useT()
-  const isHost = me?.uid === room.hostUid
-  const script = useMemo(
-    () => buildNightSteps(room.config.roles, room.config.playMode || 'local', t),
-    [room.config.playMode, room.config.roles, t]
-  )
-  const idx = Math.min(room.game?.nightStepIndex ?? 0, script.length - 1)
-  const step = script[idx]
+  // The host's phone reads unless a narrator or an iPad does.
+  const reads = me?.uid === readerUid(room)
+  const n = useNightNarration(room, reads, t)
+  const { step } = n
   const visiblePlayers = useMemo(
     () => (secret?.visibleUids || []).map(uid => room.players[uid]).filter(Boolean),
     [room.players, secret]
   )
   const prompt = useMemo(
-    () => getNightPrompt(step?.key, secret, visiblePlayers, t),
-    [secret, step?.key, visiblePlayers, t]
+    () => getNightPrompt(step.key, secret, visiblePlayers, t),
+    [secret, step.key, visiblePlayers, t]
   )
-  const stepMeta = useMemo(() => getStepMeta(step?.key, t), [step?.key, t])
   const role = ROLES[secret?.role]
-  const [remaining, setRemaining] = useState(step.countdown)
+  const info = <NightInfoCard role={role} roleId={secret?.role} prompt={prompt} step={step} visiblePlayers={visiblePlayers} />
 
-  useEffect(() => {
-    if (!isHost) return
-    narrate({ audio: step.audio, text: step.text, lang: t.lang })
-    chime(440)
-    setRemaining(step.countdown)
-    return () => stopNarration()
-  }, [idx, isHost, step.audio, step.countdown, step.text, t.lang])
-
-  useEffect(() => {
-    setRemaining(step.countdown)
-  }, [step.countdown])
-
-  useEffect(() => {
-    if (!isHost || remaining <= 0) return
-    const t = setTimeout(() => setRemaining(r => r - 1), 1000)
-    return () => clearTimeout(t)
-  }, [remaining, isHost])
-
-  function next() {
-    if (idx >= script.length - 1) {
-      stopNarration()
-      advanceToDiscuss(room.id)
-    } else {
-      setNightStep(room.id, idx + 1)
-    }
-  }
-
-  if (!isHost) {
-    return (
-      <Shell>
-        <div className="flex-1 flex flex-col items-center justify-center gap-5 text-center">
-          <div className="text-7xl animate-flicker">🕯</div>
-          <div className="rounded-full border border-gold/20 bg-black/20 px-4 py-1.5 text-[11px] tracking-[0.35em] text-gold/70">
-            {stepMeta.phase}
-          </div>
-          <div className="max-w-[18rem]">
-            <div className="font-display text-[1.8rem] leading-[1.52] text-goldBright tracking-[0.12em] drop-shadow-[0_0_20px_rgba(245,217,122,0.35)]">
-              {prompt ? prompt.title : t('night.closeEyes')}
-            </div>
-            <div className="mt-3 text-[15px] leading-7 tracking-[0.12em] text-inkMuted">
-              {prompt ? prompt.detail : <>{t('night.closeEyesDetail1')}<br />{t('night.closeEyesDetail2')}</>}
-            </div>
-          </div>
-          <NightInfoCard role={role} roleId={secret?.role} prompt={prompt} step={step} visiblePlayers={visiblePlayers} remaining={remaining} />
-        </div>
-      </Shell>
-    )
+  if (reads) {
+    // This phone is lying on the table, so its owner's role may only show while
+    // the players with open eyes already know it: never at dawn.
+    const mine = prompt && step.key.endsWith('_open') && step.key !== 'all_open'
+    return <NightStage n={n}>{mine && info}</NightStage>
   }
 
   return (
-    <Shell footer={
-      <button className="btn-primary w-full py-3.5 text-base" onClick={next}>
-        {idx >= script.length - 1 ? t('night.dawnBtn') : t('night.nextBtn')}
-      </button>
-    }>
-      <div className="flex items-center justify-between text-[13px] text-inkMuted">
-        <span>{t('night.narrator')}</span>
-        <span>{t('night.step', { i: idx + 1, n: script.length })}</span>
-      </div>
-      <div className="mt-2 flex gap-1" aria-hidden="true">
-        {script.map((_, i) => <span key={i} className={`h-1 flex-1 rounded-full ${i <= idx ? 'bg-goldBright' : 'bg-gold/20'}`} />)}
-      </div>
-      <div className="flex-1 flex flex-col items-center justify-center gap-6 text-center">
-        <div className="text-6xl animate-flicker">🕯</div>
+    <Shell footer={room.narrator && me?.uid === room.hostUid ? <TakeOver room={room} me={me} /> : null}>
+      <div className="flex-1 flex flex-col items-center justify-center gap-5 text-center">
+        <div className="text-7xl animate-flicker">🕯</div>
         <div className="rounded-full border border-gold/20 bg-black/20 px-4 py-1.5 text-[11px] tracking-[0.35em] text-gold/70">
-          {stepMeta.phase}
+          {stepMeta(step.key, t).phase}
         </div>
-        <div className="w-full max-w-sm card-themed !p-6">
-          <div
-            key={idx}
-            className="font-display text-[1.6rem] leading-snug text-goldBright animate-fadeUp
-                       drop-shadow-[0_0_20px_rgba(245,217,122,0.4)]"
-          >
-            {step.text}
+        <div className="max-w-[18rem]">
+          <div className="font-display text-[1.8rem] leading-[1.52] text-goldBright tracking-[0.12em] drop-shadow-[0_0_20px_rgba(245,217,122,0.35)]">
+            {prompt ? prompt.title : t('night.closeEyes')}
           </div>
-          <div className="mt-4 text-[15px] leading-7 tracking-[0.1em] text-inkMuted">
-            {stepMeta.hint}
+          <div className="mt-3 text-[15px] leading-7 tracking-[0.12em] text-inkMuted">
+            {prompt ? prompt.detail : <>{t('night.closeEyesDetail1')}<br />{t('night.closeEyesDetail2')}</>}
           </div>
-          {step.countdown > 0 && (
-            <div className="mt-5 flex justify-center">
-              <div className="rounded-full border border-gold/25 px-5 py-2 font-mono text-5xl text-gold tracking-widest">
-                {remaining}
-              </div>
-            </div>
-          )}
         </div>
-        {prompt && (
-          <NightInfoCard role={role} roleId={secret?.role} prompt={prompt} step={step} visiblePlayers={visiblePlayers} remaining={remaining} />
-        )}
+        {info}
       </div>
     </Shell>
   )

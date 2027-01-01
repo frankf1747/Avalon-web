@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
-import { castMissionVote, advanceResultPhaseFromRoom } from '../utils/roomApi'
+import { castMissionVote } from '../utils/roomApi'
 import { Shell, TurnBanner, ActionHint } from '../components/ui/Layout'
 import PlayerChips from '../components/game/PlayerChips'
 import { QuestTracker } from '../components/game/QuestTracker'
@@ -8,14 +8,12 @@ import { ROLES } from '../constants/roles'
 import { failsRequired } from '../constants/questConfig'
 import VoteCard from '../components/game/VoteCard'
 import ResultCardSpread from '../components/game/ResultCardSpread'
+import ContinueResult from '../components/game/ContinueResult'
 import { useT } from '../i18n'
 
 export default function Mission({ room, me, secret }) {
   const t = useT()
-  const [advancing, setAdvancing] = useState(false)
-  const [advanceError, setAdvanceError] = useState('')
   const [voteError, setVoteError] = useState('')
-  const [autoSeconds, setAutoSeconds] = useState(4)
   const [sending, setSending] = useState(false)
   const qi = room.game.currentQuest
   const quest = room.quests[qi]
@@ -30,9 +28,6 @@ export default function Mission({ room, me, secret }) {
   const successCount = Object.values(votes).filter(v => v === 'success').length
   const failThreshold = failsRequired(Object.keys(room.players).length, qi)
   const missionPassed = failCount < failThreshold
-  const isHost = me?.uid === room.hostUid
-  const isOnlineMode = room.config.playMode === 'online'
-  const autoAdvanceStarted = useRef(false)
 
   const players = useMemo(
     () => Object.entries(room.players).map(([uid, p]) => ({ uid, ...p })).sort((a, b) => a.order - b.order),
@@ -54,39 +49,6 @@ export default function Mission({ room, me, secret }) {
     }
   }
 
-  async function continueNext() {
-    if (!isHost || !isResultPhase || advancing) return
-    setAdvancing(true)
-    setAdvanceError('')
-    try {
-      await advanceResultPhaseFromRoom(room)
-    } catch (e) {
-      setAdvanceError(t.err(e, 'common.continueFailed'))
-    } finally {
-      setAdvancing(false)
-    }
-  }
-
-  useEffect(() => {
-    autoAdvanceStarted.current = false
-    setAutoSeconds(4)
-  }, [room.phase, room.game.currentQuest])
-
-  useEffect(() => {
-    if (!isOnlineMode || !isResultPhase || !isHost || advancing || autoAdvanceStarted.current) return
-    autoAdvanceStarted.current = true
-    const timeout = setTimeout(() => {
-      continueNext()
-    }, 4000)
-    return () => clearTimeout(timeout)
-  }, [advancing, isHost, isOnlineMode, isResultPhase])
-
-  useEffect(() => {
-    if (!isOnlineMode || !isResultPhase || autoSeconds <= 0) return
-    const timer = setTimeout(() => setAutoSeconds(v => v - 1), 1000)
-    return () => clearTimeout(timer)
-  }, [autoSeconds, isOnlineMode, isResultPhase])
-
   const teamPlayers = team.map(uid => ({ uid, ...room.players[uid] })).filter(p => p.name)
   const waitingFor = teamPlayers.filter(p => !votes[p.uid]).map(p => p.name)
   const rule = failThreshold === 2 ? t('mission.doubleRule') : t('mission.singleRule')
@@ -99,18 +61,7 @@ export default function Mission({ room, me, secret }) {
         ? { title: t('mission.cardPlayed'), detail: waitingFor.length ? t('vote.waitingFor', { names: waitingFor.join(', ') }) : '' }
         : { title: t('mission.underway'), detail: t('mission.silence') }
 
-  const footer = isResultPhase && (
-    isOnlineMode
-      ? <ActionHint>{isHost ? `${t('mission.autoContinue')}${autoSeconds > 0 ? ` · ${autoSeconds}s` : ''}` : t('mission.waitAuto')}</ActionHint>
-      : isHost ? (
-        <>
-          <button className="btn-primary w-full py-3.5 text-base" disabled={advancing} onClick={continueNext}>
-            {advancing ? t('common.advancing') : t('common.continue')}
-          </button>
-          {advanceError && <ActionHint tone="error">{advanceError}</ActionHint>}
-        </>
-      ) : <ActionHint>{t('common.waitHostContinue')}</ActionHint>
-  )
+  const footer = isResultPhase && <ContinueResult room={room} me={me} />
 
   return (
     <Shell title={t('mission.title', { n: qi + 1 })} footer={footer}>

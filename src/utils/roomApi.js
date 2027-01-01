@@ -5,6 +5,7 @@ import { db, auth } from '../firebase'
 import { STANDARD_SETUPS } from '../constants/roles'
 import { initQuests, nextLeaderIndex, tallyApproval, resolveMission, checkWinner } from './gameLogic'
 import { buildSecrets, secretsFromAssignment } from './assignRoles'
+import { controllerUid, readerUid } from './narrator'
 import { getLang } from '../i18n'
 import { BOT_NAMES } from '../i18n/strings'
 
@@ -74,6 +75,7 @@ export async function createRoom(hostName, avatar = null) {
   const player = { name: hostName, avatar, isHost: true, isReady: false, order: 0, joinedAt: Date.now() }
   await setDoc(doc(db, ROOMS, roomId), {
     hostUid: uid,
+    narrator: null,
     phase: 'lobby',
     players: { [uid]: player },
     config: { roles: suggested, useLadyOfLake: false, playMode: 'local' },
@@ -107,6 +109,7 @@ export async function joinRoom(roomId, name, avatar = null) {
     [`players.${uid}`]: newPlayer,
     'config.roles': suggested,
     quests: initQuests(count + 1),
+    ...(room.narrator?.uid === uid ? { narrator: null } : {}), // players don't narrate
   })
   safeLogEvent(roomId, 'playerJoined', `${name} 加入了房间`, { i18n: 'ev.playerJoined', name })
 }
@@ -152,6 +155,7 @@ export async function reclaimSeat(roomId, seatUid) {
     if (!seat || seat.isBot) throw appError('err.seatNotFound')
 
     const next = renameUid(room, seatUid, uid)
+    if (room.narrator?.uid === uid) next.narrator = null // players don't narrate
     tx.set(ref, next)
 
     // Secrets: the claimer gets the seat's, and anyone who could see the old
@@ -323,17 +327,64 @@ export async function setPlayerReady(roomId, ready = true) {
   await updateDoc(doc(db, ROOMS, roomId), { [`players.${uid}.isReady`]: ready })
 }
 
-// When all players ready, host can trigger this to advance to night
-export async function advanceToNight(roomId) {
-  await updateDoc(doc(db, ROOMS, roomId), {
-    phase: 'night',
-    'game.nightStepIndex': 0,
+// Take the narrator role on this device (see utils/narrator.js for the modes).
+// Returns 'reading', or 'watching' when an iPad joins a game that already has a
+// person narrating: two devices must never read over each other.
+export async function claimNarrator(roomId, mode /* 'person' | 'screen' */) {
+  const uid = auth.currentUser.uid
+  const ref = doc(db, ROOMS, roomId)
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists()) throw appError('err.roomNotFound')
+    const room = snap.data()
+    if (room.players[uid]) throw appError('err.narratorIsPlayer')
+    if (room.narrator?.mode === 'person' && room.narrator.uid !== uid) {
+      if (mode === 'screen') return 'watching'
+      throw appError('err.narratorTaken')
+    }
+    tx.update(ref, { narrator: { uid, mode } })
+    return 'reading'
   })
 }
 
-export async function setNightStep(roomId, stepIndex) {
-  await updateDoc(doc(db, ROOMS, roomId), {
-    'game.nightStepIndex': stepIndex,
+// The narrator steps down, or the host takes over from one who dropped out.
+export async function releaseNarrator(roomId) {
+  const uid = auth.currentUser.uid
+  const ref = doc(db, ROOMS, roomId)
+  await runTransaction(db, async (tx) => {
+    const room = (await tx.get(ref)).data()
+    if (!room?.narrator) return
+    if (uid !== room.hostUid && uid !== room.narrator.uid) throw appError('err.notController')
+    tx.update(ref, { narrator: null })
+  })
+}
+
+// Everyone has confirmed their card: whoever runs the game starts the night.
+export async function startNight(roomId) {
+  const uid = auth.currentUser.uid
+  const ref = doc(db, ROOMS, roomId)
+  await runTransaction(db, async (tx) => {
+    const room = (await tx.get(ref)).data()
+    if (!room) throw appError('err.roomNotFound')
+    if (room.phase !== 'roleReveal') return // already started
+    if (uid !== controllerUid(room)) throw appError('err.notController')
+    if (!Object.values(room.players).every(p => p.isReady)) throw appError('err.notReady')
+    tx.update(ref, { phase: 'night', 'game.nightStepIndex': 0 })
+  })
+}
+
+// Move on from `fromStep`. The night advances on a timer, so a step that has
+// already moved on is ignored: a late or repeated call can never skip a line.
+export async function advanceNight(roomId, fromStep, stepCount) {
+  const uid = auth.currentUser.uid
+  const ref = doc(db, ROOMS, roomId)
+  await runTransaction(db, async (tx) => {
+    const room = (await tx.get(ref)).data()
+    if (!room || room.phase !== 'night' || (room.game.nightStepIndex || 0) !== fromStep) return
+    if (uid !== readerUid(room)) throw appError('err.notReader')
+    tx.update(ref, fromStep + 1 < stepCount
+      ? { 'game.nightStepIndex': fromStep + 1 }
+      : discussionStartState(room.game.currentLeaderIndex))
   })
 }
 
@@ -347,13 +398,6 @@ export async function setEndRevealOpen(roomId, open = true) {
   await updateDoc(doc(db, ROOMS, roomId), {
     'game.endRevealOpen': open,
   })
-}
-
-export async function advanceToDiscuss(roomId) {
-  const snap = await getDoc(doc(db, ROOMS, roomId))
-  const room = snap.data()
-  if (!room) return
-  await updateDoc(doc(db, ROOMS, roomId), discussionStartState(room.game.currentLeaderIndex))
 }
 
 export async function advanceDiscussion(roomId) {

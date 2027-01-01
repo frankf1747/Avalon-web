@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ensureAuth } from '../firebase'
-import { createRoom, joinRoom } from '../utils/roomApi'
+import { createRoom, joinRoom, claimNarrator } from '../utils/roomApi'
+import { primeSound, speak } from '../utils/audio'
 import { Shell, Flourish } from '../components/ui/Layout'
 import { useT } from '../i18n'
 import SelfiePicker from '../components/game/SelfiePicker'
@@ -49,12 +50,17 @@ export default function Home() {
       setErr(t.err(e))
     } finally { setBusy(false) }
   }
-  async function handleReferee() {
-    if (code.trim().length !== 6) return
+  // 'person' runs the game without playing; 'screen' is an unattended iPad.
+  async function handleNarrator(narratorMode) {
+    const roomId = code.trim().toUpperCase()
+    if (roomId.length !== 6) return
+    primeSound() // must happen inside this tap, or the device stays silent at night
     setBusy(true); setErr(null)
     try {
       await ensureAuth()
-      nav(`/room/${code.trim().toUpperCase()}/referee`)
+      const role = await claimNarrator(roomId, narratorMode)
+      if (role === 'reading') speak(t('sound.check'), t.lang)
+      nav(`/room/${roomId}/referee`)
     } catch (e) { setErr(t.err(e)) } finally { setBusy(false) }
   }
 
@@ -101,9 +107,14 @@ export default function Home() {
 
         {mode === 'referee' && (
           <div className="w-full flex flex-col gap-3">
-            <div className="text-inkMuted text-xs tracking-[0.3em]">{t('home.refereeHint')}</div>
             <input className="input-themed uppercase" placeholder={t('home.code')} value={code} onChange={e => setCode(e.target.value.toUpperCase())} maxLength={6} />
-            <button className="btn-primary" disabled={busy || code.length !== 6} onClick={handleReferee}>{t('home.refereeBtn')}</button>
+            {[['person', 'home.asPerson', 'home.asPersonHint'], ['screen', 'home.asScreen', 'home.asScreenHint']].map(([m, label, hint]) => (
+              <button key={m} disabled={busy || code.length !== 6} onClick={() => handleNarrator(m)}
+                className="rounded-lg border border-gold/50 bg-black/25 px-4 py-4 text-left transition active:scale-[0.99] disabled:opacity-40">
+                <span className="block text-base text-goldBright">{t(label)}</span>
+                <span className="mt-1 block text-[13px] leading-snug text-inkMuted">{t(hint)}</span>
+              </button>
+            ))}
             <button className="btn-ghost" onClick={() => setMode(null)}>{t('common.return')}</button>
           </div>
         )}

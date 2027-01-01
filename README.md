@@ -20,7 +20,6 @@ npm run dev
 ### Assets you provide
 
 - `public/images/roles/{merlin,percival,loyal,mordred,morgana,assassin,oberon,minion}.png` — role portraits.
-- `public/audio/{all_close,evil_open,evil_close,merlin_open,merlin_close,percival_open,percival_close,all_open}.mp3` — optional Chinese narration files. Missing files automatically fall back to the browser's `speechSynthesis` (zh-CN). In English mode, narration always uses `speechSynthesis` (en-US).
 
 ### Language
 
@@ -28,9 +27,17 @@ The UI defaults to English; the EN / 中文 toggle in the top-right corner switc
 
 ## Flow
 
-- **/** — create room, join room, or join as iPad referee.
+- **/** — create room, join room, or join as narrator (a person who isn't playing, or an iPad on the table).
 - **/room/:id** — player device. Drives through phases: lobby → roleReveal → night → nominate → vote → mission → (lady) → (assassin) → end.
-- **/room/:id/referee** — spectator dashboard. Does NOT appear in the player list, does NOT receive a secret, does NOT vote. Pure read-only view of phase, players, quest board, votes, rejections, event log.
+- **/room/:id/referee** — narrator screen. Never in the player list, never receives a secret. `room.narrator` decides what it does:
+
+| Setup | Runs the game (setup, start, night, continue, reveal, replay) | Reads the night script |
+|---|---|---|
+| `mode: 'person'` | the narrator | the narrator's device (pause, repeat, skip, or self-read) |
+| `mode: 'screen'` | the host | the iPad, hands-free |
+| `null` | the host | the host's phone, hands-free |
+
+The host can always take over if a narrator or iPad drops out. Narration uses the device's built-in voice (`speechSynthesis`) in the language that device is set to.
 
 ## Deploy
 
